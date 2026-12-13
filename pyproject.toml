@@ -2,6 +2,7 @@
 name = "jirastat"
 version = "0.1.0"
 description = "Sync a Jira Cloud project into DuckDB and compute flow metrics offline."
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "duckdb",
