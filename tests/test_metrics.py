@@ -1,13 +1,14 @@
 """Golden tests: every expected number is computed by hand from fixtures.golden_issues()."""
 
 import json
+import math
 from datetime import timedelta
 
 import pytest
 
 from jirastat.filters.compile import compile_filter
 from jirastat.filters.options import build_filter, build_window
-from jirastat.metrics import cycle, issues
+from jirastat.metrics import aging, cycle, issues, throughput
 
 from fixtures import GOLDEN_NOW, at, build_store
 
@@ -229,3 +230,122 @@ def test_issues_relative_window_bounds_use_the_injected_clock(run):
 
     assert result.meta["window"]["since"] == GOLDEN_NOW - timedelta(days=14)
     assert keys(result.rows) == ["ABC-7", "ABC-9", "ABC-10"]
+
+
+# throughput -------------------------------------------------------------------------------
+# The default window holds ISO weeks 2025-W01..W14. ABC-2 was resolved in W04, ABC-1 and
+# ABC-3 in W07, ABC-4 and ABC-5 in W11.
+
+WEEKS = [f"2025-W{n:02d}" for n in range(1, 15)]
+WEEKLY_STDEV = math.sqrt(101 / 182)
+
+
+def test_throughput_counts_every_week_including_empty_ones(run):
+    result = run(throughput.run)
+
+    assert [r["week"] for r in result.rows] == WEEKS
+    counts = {r["week"]: r["count"] for r in result.rows}
+    assert counts == {
+        week: {"2025-W04": 1, "2025-W07": 2, "2025-W11": 2}.get(week, 0) for week in WEEKS
+    }
+
+
+def test_throughput_variation_statistics(run):
+    result = run(throughput.run)
+
+    assert result.meta["summary"] == [
+        approx_row(
+            {
+                "weeks": 14,
+                "total": 5,
+                "mean": 5 / 14,
+                "stdev": WEEKLY_STDEV,
+                "min": 0,
+                "max": 2,
+                "cv": WEEKLY_STDEV / (5 / 14),
+            }
+        )
+    ]
+    assert result.meta["counts"] == {"issues": 5}
+
+
+def test_throughput_group_by_type_gives_each_type_every_week(run):
+    result = run(throughput.run, group_by="type")
+
+    assert len(result.rows) == 3 * 14
+    story = {r["week"]: r["count"] for r in result.rows if r["type"] == "Story"}
+    assert (story["2025-W04"], story["2025-W11"], sum(story.values())) == (1, 2, 3)
+    totals = {s["type"]: s["total"] for s in result.meta["summary"]}
+    assert totals == {"Bug": 1, "Story": 3, "Task": 1}
+
+
+def test_throughput_group_by_month_switches_to_monthly_buckets(run):
+    result = run(throughput.run, group_by="month")
+
+    assert [(r["month"], r["count"]) for r in result.rows] == [
+        ("2025-01", 1),
+        ("2025-02", 2),
+        ("2025-03", 2),
+    ]
+    assert result.meta["summary"][0]["stdev"] == pytest.approx(math.sqrt(1 / 3))
+
+
+def test_throughput_with_no_matching_issues_still_lists_the_weeks(run):
+    result = run(throughput.run, where="reopens > 5")
+
+    assert [r["count"] for r in result.rows] == [0] * 14
+    assert result.meta["summary"][0]["cv"] is None
+
+
+# aging ------------------------------------------------------------------------------------
+# Open issues in an active stage: ABC-6 (age 30), ABC-9 (9), ABC-10 (2). The reference cycle
+# times of issues resolved in the last 90 days are 5, 8, 9, 10: p50 8.5, p85 9.55.
+
+
+def test_aging_ranks_open_active_issues_against_recent_cycle_times(run):
+    result = run(aging.run)
+
+    assert [(r["key"], r["age"], r["marker"]) for r in result.rows] == [
+        ("ABC-6", 30, "> p85"),
+        ("ABC-9", 9, "> p50"),
+        ("ABC-10", 2, ""),
+    ]
+    reference = result.meta["reference"]
+    assert (reference["p50"], reference["p85"], reference["samples"]) == (
+        8.5,
+        pytest.approx(9.55),
+        4,
+    )
+    assert result.meta["window"] is None
+
+
+def test_aging_reference_uses_the_same_filters(run):
+    result = run(aging.run, types=["Bug"])
+
+    assert [(r["key"], r["marker"]) for r in result.rows] == [("ABC-6", "> p85")]
+    assert (result.meta["reference"]["p50"], result.meta["reference"]["samples"]) == (9, 1)
+
+
+def test_aging_without_reference_samples_marks_nothing(run):
+    result = run(aging.run, types=["Task"])
+
+    assert [(r["key"], r["marker"]) for r in result.rows] == [("ABC-9", "")]
+    assert result.meta["reference"]["samples"] == 0
+    assert any("no issues resolved" in note for note in result.meta["notes"])
+
+
+def test_aging_ignores_a_window(run):
+    result = run(aging.run, since="2025-03-29")
+
+    assert len(result.rows) == 3
+    assert any("no window" in note for note in result.meta["notes"])
+
+
+def test_aging_group_by_label(run):
+    result = run(aging.run, group_by="label")
+
+    assert [(r["label"], r["key"]) for r in result.rows] == [
+        ("(none)", "ABC-10"),
+        ("backend", "ABC-9"),
+        ("frontend", "ABC-6"),
+    ]

@@ -38,6 +38,11 @@ class Selection:
     sql: str
     params: Params
 
+    def extend(self, *values: Any) -> tuple["Selection", list[str]]:
+        """A copy that also binds `values`, with their placeholders."""
+        params = Params(self.params.values)
+        return Selection(self.sql, params), [params.add(v) for v in values]
+
     def rows(self, store: Store, sql: str) -> list[dict]:
         return store.rows(f"WITH selected AS ({self.sql}) {sql}", self.params.values)
 
