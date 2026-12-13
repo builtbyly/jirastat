@@ -1,7 +1,7 @@
 import hashlib
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -16,6 +16,10 @@ from jirastat.store import ISSUE_TABLES, Store
 
 CURSOR_OVERLAP = timedelta(minutes=5)
 ORDER_BY = re.compile(r"(^|\s+)order\s+by\b.*$", re.IGNORECASE | re.DOTALL)
+
+Progress = Callable[[str, int, int | None], None]
+"""Called as a sync advances: the phase (issues, changelogs, in scope), how many items it
+has done, and its total when known."""
 
 
 @dataclass(frozen=True)
@@ -51,7 +55,7 @@ def run_sync(
     full: bool = False,
     changelog_source: str | None = None,
     clock: Clock = clock_module.now,
-    progress: Callable[[str], None] = lambda _: None,
+    progress: Progress = lambda phase, done, total: None,
 ) -> SyncReport:
     started = clock()
     timezone = client.myself().get("timeZone") or "UTC"
@@ -63,21 +67,24 @@ def run_sync(
     full = full or state is None or state["jql_hash"] != jql_hash(jql)
 
     if full:
-        progress("full sync")
         query = jql
     else:
         cursor = format_cursor(state["last_sync_started"], state["jira_timezone"])
-        progress(f"incremental sync since {cursor} ({state['jira_timezone']})")
         query = f'({jql}) AND updated >= "{cursor}"' if jql else f'updated >= "{cursor}"'
 
-    issues = list(client.search(query, ["*all"]))
-    progress(f"fetched {len(issues)} issues")
-    changelogs = make_source(source_name, client).fetch([i["id"] for i in issues])
+    issues = _counted(client.search(query, ["*all"]), "issues", progress)
+    ids = [i["id"] for i in issues]
+    progress("changelogs", 0, len(ids))
+    changelogs = make_source(source_name, client).fetch(
+        ids, lambda done: progress("changelogs", done, len(ids))
+    )
     history_count = sum(len(h) for h in changelogs.values())
-    progress(f"fetched {history_count} changelog entries")
 
     stored = {r["issue_id"] for r in store.rows("SELECT issue_id FROM raw_issues")}
-    in_scope = {i["id"] for i in issues} if full else {i["id"] for i in client.search(jql, ["id"])}
+    if full:
+        in_scope = set(ids)
+    else:
+        in_scope = {i["id"] for i in _counted(client.search(jql, ["id"]), "in scope", progress)}
     removed = sorted(stored - in_scope)
 
     with store.transaction():
@@ -107,6 +114,15 @@ def run_sync(
         removed=len(removed),
         total=store.scalar("SELECT count(*) FROM raw_issues"),
     )
+
+
+def _counted(items: Iterable[dict], phase: str, progress: Progress) -> list[dict]:
+    collected: list[dict] = []
+    progress(phase, 0, None)
+    for item in items:
+        collected.append(item)
+        progress(phase, len(collected), None)
+    return collected
 
 
 def _write_issues(

@@ -1,4 +1,4 @@
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -9,8 +9,14 @@ PER_ISSUE_PAGE = 100
 EPOCH_MILLIS_THRESHOLD = 1e11
 
 
+Progress = Callable[[int], None]
+"""Called with the number of issues whose changelogs are fetched so far."""
+
+
 class ChangelogSource(Protocol):
-    def fetch(self, issue_ids: Sequence[str]) -> dict[str, list[dict]]: ...
+    def fetch(
+        self, issue_ids: Sequence[str], progress: Progress = ...
+    ) -> dict[str, list[dict]]: ...
 
 
 def normalize_created(value: str | int | float) -> datetime:
@@ -30,7 +36,9 @@ class BulkSource:
     def __init__(self, client: JiraClient):
         self._client = client
 
-    def fetch(self, issue_ids: Sequence[str]) -> dict[str, list[dict]]:
+    def fetch(
+        self, issue_ids: Sequence[str], progress: Progress = lambda done: None
+    ) -> dict[str, list[dict]]:
         result: dict[str, list[dict]] = {issue_id: [] for issue_id in issue_ids}
         for start in range(0, len(issue_ids), BULK_CHUNK):
             body = {"issueIdsOrKeys": list(issue_ids[start : start + BULK_CHUNK])}
@@ -43,6 +51,7 @@ class BulkSource:
                 if not token:
                     break
                 body = {**body, "nextPageToken": token}
+            progress(min(start + BULK_CHUNK, len(issue_ids)))
         return result
 
     def _request(self, body: dict) -> dict:
@@ -62,8 +71,14 @@ class PerIssueSource:
     def __init__(self, client: JiraClient):
         self._client = client
 
-    def fetch(self, issue_ids: Sequence[str]) -> dict[str, list[dict]]:
-        return {issue_id: list(self._histories(issue_id)) for issue_id in issue_ids}
+    def fetch(
+        self, issue_ids: Sequence[str], progress: Progress = lambda done: None
+    ) -> dict[str, list[dict]]:
+        result = {}
+        for done, issue_id in enumerate(issue_ids, start=1):
+            result[issue_id] = list(self._histories(issue_id))
+            progress(done)
+        return result
 
     def _histories(self, issue_id: str) -> Iterator[dict]:
         start = 0

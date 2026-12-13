@@ -44,6 +44,28 @@ def test_bulk_chunks_issue_ids_at_1000(client):
 
 
 @respx.mock
+def test_bulk_reports_the_issues_done_after_each_chunk(client):
+    respx.post(BULK).respond(json={"issueChangeLogs": []})
+    done = []
+
+    BulkSource(client).fetch([str(n) for n in range(2500)], progress=done.append)
+
+    assert done == [1000, 2000, 2500]
+
+
+@respx.mock
+def test_per_issue_reports_the_issues_done_after_each_issue(client):
+    respx.get(url__regex=rf"{API}/issue/\d+/changelog").respond(
+        json=per_issue_page([], start_at=0, total=0)
+    )
+    done = []
+
+    PerIssueSource(client).fetch(["10001", "10002", "10003"], progress=done.append)
+
+    assert done == [1, 2, 3]
+
+
+@respx.mock
 def test_bulk_follows_next_page_token_and_merges_histories(client):
     issue = issue_with_history()
     first, second = issue.histories

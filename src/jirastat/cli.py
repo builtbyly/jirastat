@@ -4,6 +4,19 @@ from contextlib import contextmanager
 from typing import Annotated
 
 import typer
+from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    ProgressColumn,
+    SpinnerColumn,
+    Task,
+    TaskID,
+    TextColumn,
+    TimeElapsedColumn,
+)
+from rich.text import Text
 
 from jirastat import JirastatError, auth, clock, config, derive, output
 from jirastat.config import CHANGELOG_SOURCES, ConfigError, Profile
@@ -335,6 +348,7 @@ def sync(
         with (
             Store(config.store_path(prof.name)) as store,
             JiraClient(prof.site, prof.email, token) as client,
+            _sync_progress() as progress,
         ):
             report = run_sync(
                 store,
@@ -342,7 +356,7 @@ def sync(
                 prof,
                 full=full,
                 changelog_source=changelog_source,
-                progress=lambda message: typer.echo(message, err=True),
+                progress=progress,
             )
         if fmt is output.OutputFormat.TABLE:
             typer.echo(_sync_summary(report, (clock.now() - started).total_seconds()))
@@ -361,6 +375,63 @@ def sync(
         output.render(
             Result([row], {"profile": prof.name, "notes": notes}), fmt, output.View("Sync")
         )
+
+
+_status = Console(stderr=True)
+
+
+def _average_rate(task: Task) -> float | None:
+    elapsed = task.elapsed or 0
+    return task.completed / elapsed if task.total and task.completed and elapsed >= 2 else None
+
+
+class RateColumn(ProgressColumn):
+    def render(self, task: Task) -> Text:
+        rate = _average_rate(task)
+        return Text(f"{rate:.0f} issues/s" if rate else "", style="progress.data.speed")
+
+
+class TimeLeftColumn(ProgressColumn):
+    def render(self, task: Task) -> Text:
+        rate = _average_rate(task)
+        if rate is None or task.total is None:
+            return Text("")
+        minutes, seconds = divmod(round((task.total - task.completed) / rate), 60)
+        left = f"{minutes}m {seconds}s" if minutes else f"{seconds}s"
+        return Text(f"{left} left", style="progress.remaining")
+
+
+class _PhaseBar:
+    """One bar on stderr for the sync phase in progress; a new phase replaces it."""
+
+    def __init__(self, progress: Progress):
+        self._progress = progress
+        self._phase: str | None = None
+        self._task: TaskID | None = None
+
+    def __call__(self, phase: str, done: int, total: int | None) -> None:
+        if phase != self._phase:
+            if self._task is not None:
+                self._progress.remove_task(self._task)
+            self._phase, self._task = phase, self._progress.add_task(phase, total=total)
+        self._progress.update(self._task, completed=done, total=total)
+
+
+@contextmanager
+def _sync_progress() -> Iterator[_PhaseBar]:
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        RateColumn(),
+        TimeElapsedColumn(),
+        TimeLeftColumn(),
+        console=_status,
+        transient=True,
+        disable=not _status.is_terminal,
+    ) as progress:
+        yield _PhaseBar(progress)
 
 
 def _sync_summary(report: SyncReport, seconds: float) -> str:

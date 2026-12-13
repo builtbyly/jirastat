@@ -115,3 +115,10 @@ def test_sync_line_reads_minutes_and_seconds_from_a_minute_on(cli, jira, monkeyp
     monkeypatch.setattr(clock, "now", lambda: next(times))
 
     assert summary(cli).endswith(" (1m 12s)\n")
+
+
+def test_sync_shows_no_progress_when_stderr_is_not_a_terminal(cli, jira):
+    result = cli("sync", env=TOKEN)
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""

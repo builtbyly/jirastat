@@ -82,6 +82,31 @@ def test_first_run_is_full(store, client, jira):
     assert history_ids(store, "10002") == [h["id"] for h in jira.issues["ABC-2"].histories]
 
 
+def progress_log(store, client, when):
+    seen = []
+    sync(store, client, when, progress=lambda label, done, total: seen.append((label, done, total)))
+    phases = [label for n, (label, _, _) in enumerate(seen) if n == 0 or seen[n - 1][0] != label]
+    last = {label: (done, total) for label, done, total in seen}
+    return phases, last
+
+
+def test_full_sync_reports_progress_on_issues_then_changelogs(store, client, jira):
+    phases, last = progress_log(store, client, FIRST_RUN)
+
+    assert phases == ["issues", "changelogs"]
+    assert last == {"issues": (3, None), "changelogs": (3, 3)}
+
+
+def test_incremental_sync_also_reports_the_scope_check(store, client, jira):
+    sync(store, client, FIRST_RUN)
+    jira.changed = {"ABC-2"}
+
+    phases, last = progress_log(store, client, SECOND_RUN)
+
+    assert phases == ["issues", "changelogs", "in scope"]
+    assert last == {"issues": (1, None), "changelogs": (1, 1), "in scope": (3, None)}
+
+
 def test_state_records_start_time_timezone_and_source(store, client, jira):
     sync(store, client, FIRST_RUN)
 
