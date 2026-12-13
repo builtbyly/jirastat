@@ -258,6 +258,14 @@ def test_tables_fit_an_80_column_terminal_without_cutting_numbers_keys_or_header
         if "key" in row:
             line = next(line for line in lines if f" {row['key']} " in f" {line} ")
             assert row["status"] in line
+    for note in json_output(cli(*command, "--json"))["meta"].get("notes", []):
+        assert note in lines
+
+
+def test_the_aging_reference_note_fits_80_columns_with_large_numbers():
+    from jirastat.metrics.aging import reference_note
+
+    assert len(reference_note({"p50": 999.9, "p85": 9999.9, "samples": 99999})) <= 80
 
 
 @pytest.mark.parametrize(

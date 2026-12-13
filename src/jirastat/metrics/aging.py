@@ -36,10 +36,7 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
     meta["counts"]["issues"] = count_issues(store, selection)
     meta["reference"] = reference
     if reference["samples"]:
-        meta["notes"].append(
-            f"reference: cycle time p50 {reference['p50']:.1f}, p85 {reference['p85']:.1f} days, "
-            f"from {reference['samples']} issues resolved in the last 90 days"
-        )
+        meta["notes"].append(reference_note(reference))
     else:
         meta["notes"].append(
             "no issues resolved in the last 90 days match the filters, so nothing is marked"
@@ -74,3 +71,10 @@ def _marker(age: float, reference: dict) -> str:
     if reference["p50"] is not None and age > reference["p50"]:
         return "> p50"
     return ""
+
+
+def reference_note(reference: dict) -> str:
+    return (
+        f"reference: cycle p50 {reference['p50']:.1f}, p85 {reference['p85']:.1f} days "
+        f"({reference['samples']} resolved, last 90 days)"
+    )
