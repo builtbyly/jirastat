@@ -177,7 +177,7 @@ def _fitted_table(
     expand = flex in shown and _table_width(natural, shown) > width
     table = Table(box=box.SIMPLE_HEAD, pad_edge=False, expand=expand)
     for column in shown:
-        numeric = any(isinstance(row.get(column), int | float) for row in rows)
+        numeric = all(isinstance(row.get(column), int | float | None) for row in rows)
         table.add_column(
             _header(column),
             justify="right" if numeric else "left",
@@ -200,7 +200,7 @@ def _table_width(widths: dict[str, int], shown: list[str]) -> int:
 def _key_value_table(row: dict) -> Table:
     table = Table(box=box.SIMPLE_HEAD, pad_edge=False)
     table.add_column("key", no_wrap=True)
-    table.add_column("value", justify="right", no_wrap=True)
+    table.add_column("value", justify="right", overflow="fold")
     for column, value in row.items():
         table.add_row(Text(_header(column)), Text(_cell(column, value)))
     return table

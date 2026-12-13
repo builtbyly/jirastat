@@ -398,3 +398,13 @@ def test_statistics_tables_explain_their_abbreviations_under_the_notes(cli, gold
 
 def test_tables_carry_no_color_codes_when_piped(cli, golden_env):
     assert "\x1b[" not in cli("cycle").stdout
+
+
+def test_a_numeric_column_with_only_missing_values_stays_right_aligned(cli, golden_env):
+    lines = table_lines(cli, "issues", "--where", "age > 0d")
+    rows = json_output(cli("issues", "--where", "age > 0d", "--json"))["data"]
+    assert rows and all(row["cycle_time"] is None for row in rows)
+    header = next(line for line in lines if " cycle " in line)
+    end = header.index(" cycle ") + len(" cycle")
+    row = next(line for line in lines if f" {rows[0]['key']} " in line)
+    assert row[end - 1] == "-"
