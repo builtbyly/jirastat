@@ -60,8 +60,8 @@ class BulkSource:
         except JiraError as e:
             if e.status is not None and 400 <= e.status < 500 and e.status != 429:
                 raise JiraError(
-                    f"{e}. The bulk changelog endpoint failed; "
-                    "try `jirastat sync --changelog-source per-issue`",
+                    f"{e}; the bulk changelog endpoint failed, "
+                    "so try `jirastat sync --changelog-source per-issue`",
                     e.status,
                 ) from e
             raise

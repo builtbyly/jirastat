@@ -300,7 +300,7 @@ def init(
                 auth.save_token(email, token)
                 token_note = "API token saved to the keyring"
             except auth.AuthError as e:
-                token_note = str(e)
+                typer.echo(f"warning: {e}", err=True)
 
         notes = [f"profile {profile!r} written to {config.config_path()}"]
         if made_default:

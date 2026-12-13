@@ -161,6 +161,26 @@ def test_profile_from_flag_then_env_then_default(cli, golden_env, tmp_path):
     assert from_flag["meta"]["profile"] == "team"
 
 
+def test_an_unknown_profile_names_the_command_that_creates_it(cli, golden_env):
+    result = cli("issues", "--profile", "other")
+
+    assert result.exit_code == 1
+    assert result.stderr.startswith("error: unknown profile 'other'")
+    assert "run `jirastat init --profile other`" in result.stderr
+
+
+def test_an_incomplete_profile_names_the_command_that_completes_it(cli, golden_env):
+    path = config.config_path()
+    path.write_text(path.read_text().replace('jql = "project = ABC"\n', ""))
+
+    result = cli("issues")
+
+    assert result.exit_code == 1
+    assert result.stderr == (
+        "error: profile 'team' is missing jql; run `jirastat init --profile team`\n"
+    )
+
+
 def test_missing_store_asks_for_a_sync(cli):
     config.save_profile(golden_profile("empty"))
 

@@ -56,14 +56,20 @@ def load_profile(name: str | None = None) -> Profile:
         raise ConfigError(f"no profile configured in {config_path()}; run `jirastat init`")
     if name not in profiles:
         known = ", ".join(sorted(profiles)) or "none"
-        raise ConfigError(f"unknown profile {name!r} (known: {known})")
+        raise ConfigError(
+            f"unknown profile {name!r} (known: {known}); "
+            f"run `jirastat init --profile {name}` to create it"
+        )
     return _parse_profile(name, profiles[name])
 
 
 def _parse_profile(name: str, raw: dict) -> Profile:
     missing = [key for key in ("site", "email", "jql") if not raw.get(key)]
     if missing:
-        raise ConfigError(f"profile {name!r} is missing {', '.join(missing)}")
+        raise ConfigError(
+            f"profile {name!r} is missing {', '.join(missing)}; "
+            f"run `jirastat init --profile {name}`"
+        )
     stages = dict(raw.get("stages", {}))
     for status, stage in stages.items():
         if stage not in STAGES:

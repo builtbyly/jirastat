@@ -92,8 +92,9 @@ def test_init_keeps_the_profile_when_the_keyring_refuses_the_token(cli, jira, me
 
     assert result.exit_code == 0, result.output
     assert config.load_profile().jql == "project = ABC"
-    assert "could not save the token" in result.stdout
-    assert "JIRASTAT_API_TOKEN" in result.stdout
+    assert "warning: could not save the token to the keyring" in result.stderr
+    assert "set JIRASTAT_API_TOKEN instead" in result.stderr
+    assert "could not save" not in result.stdout
 
 
 def test_init_takes_options_and_the_env_token_without_prompting(cli, jira):
