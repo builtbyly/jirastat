@@ -22,7 +22,7 @@ from jirastat.metrics import (
     throughput,
 )
 from jirastat.store import Store
-from jirastat.sync import run_sync
+from jirastat.sync import SyncReport, run_sync
 from jirastat.topics import TOPICS
 
 DISCOVERED_FIELDS = {"team": "Team", "epic_link": "Epic Link"}
@@ -331,6 +331,7 @@ def sync(
             raise JirastatError(f"--changelog-source must be one of {', '.join(CHANGELOG_SOURCES)}")
         prof = config.load_profile(profile)
         token = auth.get_token(prof.email)
+        started = clock.now()
         with (
             Store(config.store_path(prof.name)) as store,
             JiraClient(prof.site, prof.email, token) as client,
@@ -343,6 +344,9 @@ def sync(
                 changelog_source=changelog_source,
                 progress=lambda message: typer.echo(message, err=True),
             )
+        if fmt is output.OutputFormat.TABLE:
+            typer.echo(_sync_summary(report, (clock.now() - started).total_seconds()))
+            return
         notes = []
         if report.removed:
             noun = "issue" if report.removed == 1 else "issues"
@@ -357,6 +361,22 @@ def sync(
         output.render(
             Result([row], {"profile": prof.name, "notes": notes}), fmt, output.View("Sync")
         )
+
+
+def _sync_summary(report: SyncReport, seconds: float) -> str:
+    minutes, rest = divmod(round(seconds), 60)
+    took = f"{minutes}m {rest}s" if minutes else f"{rest}s"
+    removed = f", {report.removed} removed" if report.removed else ""
+    if report.full:
+        issues = "issue" if report.fetched == 1 else "issues"
+        entries = "entry" if report.changelogs == 1 else "entries"
+        return (
+            f"full sync: {report.fetched} {issues}, {report.changelogs} changelog {entries}"
+            f"{removed} ({took})"
+        )
+    if not report.fetched and not report.removed:
+        return f"up to date, {report.total} stored ({took})"
+    return f"incremental sync: {report.fetched} updated, {report.total} stored{removed} ({took})"
 
 
 for _name, (_metric, _help, _view) in METRICS.items():

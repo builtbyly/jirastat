@@ -1,11 +1,12 @@
 import json
+import re
 
 import pytest
 import respx
 
-from jirastat import config
+from jirastat import clock, config
 
-from fixtures import FakeJira, golden_issues, golden_profile
+from fixtures import FakeJira, at, golden_issues, golden_profile
 
 TOKEN = {"JIRASTAT_API_TOKEN": "token"}
 
@@ -80,3 +81,37 @@ def test_sync_without_a_token_explains_where_to_put_one(cli, jira):
 
     assert result.exit_code == 1
     assert "JIRASTAT_API_TOKEN" in result.stderr
+
+
+def summary(cli):
+    result = cli("sync", env=TOKEN)
+    assert result.exit_code == 0, result.output
+    return result.stdout
+
+
+def test_sync_prints_one_summary_line(cli, jira):
+    assert re.fullmatch(r"full sync: 10 issues, 21 changelog entries \(\d+s\)\n", summary(cli))
+
+
+def test_incremental_sync_line_counts_updated_stored_and_removed(cli, jira):
+    summary(cli)
+    jira.set_issues([i for i in golden_issues() if i.key not in ("ABC-1", "ABC-2")])
+    jira.changed = {"ABC-3"}
+
+    line = summary(cli)
+
+    assert re.fullmatch(r"incremental sync: 1 updated, 8 stored, 2 removed \(\d+s\)\n", line)
+
+
+def test_sync_with_nothing_changed_says_up_to_date(cli, jira):
+    summary(cli)
+    jira.changed = set()
+
+    assert re.fullmatch(r"up to date, 10 stored \(\d+s\)\n", summary(cli))
+
+
+def test_sync_line_reads_minutes_and_seconds_from_a_minute_on(cli, jira, monkeypatch):
+    times = iter([at("2025-04-01T10:00:00"), at("2025-04-01T10:01:12")])
+    monkeypatch.setattr(clock, "now", lambda: next(times))
+
+    assert summary(cli).endswith(" (1m 12s)\n")
