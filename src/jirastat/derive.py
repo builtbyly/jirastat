@@ -5,6 +5,8 @@ from jirastat.store import DERIVED_ISSUE_TABLES, Store
 
 DERIVE_VERSION = 1
 
+CATEGORY_STAGES = {"new": "queue", "indeterminate": "active", "done": "done"}
+FALLBACK_STAGE = "queue"
 STATUS_ITEMS = "coalesce(field_id, field) = 'status'"
 
 DERIVE_SQL = [
@@ -12,16 +14,15 @@ DERIVE_SQL = [
     CREATE OR REPLACE TEMP MACRO days_between(a, b) AS
         date_diff('microsecond', a, b) / 86400000000.0
     """,
-    """
+    f"""
     CREATE OR REPLACE TEMP MACRO stage_of(sid, sname) AS coalesce(
         (SELECT o.stage FROM stage_overrides o WHERE o.name = lower(sname)),
         CASE coalesce(
             (SELECT s.category_key FROM statuses s WHERE s.status_id = sid),
             (SELECT any_value(s.category_key) FROM statuses s WHERE lower(s.name) = lower(sname))
         )
-            WHEN 'indeterminate' THEN 'active'
-            WHEN 'done' THEN 'done'
-            ELSE 'queue'
+            {" ".join(f"WHEN '{k}' THEN '{v}'" for k, v in CATEGORY_STAGES.items())}
+            ELSE '{FALLBACK_STAGE}'
         END
     )
     """,
@@ -179,6 +180,10 @@ DERIVE_SQL = [
     LEFT JOIN issue_metrics m USING (issue_id)
     """,
 ]
+
+
+def default_stage(category_key: str | None) -> str:
+    return CATEGORY_STAGES.get(category_key or "", FALLBACK_STAGE)
 
 
 def _overrides(stages: dict[str, str]) -> dict[str, str]:

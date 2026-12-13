@@ -1,15 +1,30 @@
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
 
 import typer
 
-from jirastat import JirastatError, clock, config, derive, output
-from jirastat.config import Profile
+from jirastat import JirastatError, auth, clock, config, derive, output
+from jirastat.config import CHANGELOG_SOURCES, ConfigError, Profile
 from jirastat.filters.compile import compile_filter
+from jirastat.filters.fields import FIELDS
 from jirastat.filters.options import build_filter, build_window
-from jirastat.metrics import Metric, aging, cycle, issues, rework, status_time, throughput
+from jirastat.jira.client import JiraClient, JiraError
+from jirastat.metrics import (
+    Metric,
+    Result,
+    aging,
+    cycle,
+    issues,
+    rework,
+    status_time,
+    throughput,
+)
 from jirastat.store import Store
+from jirastat.sync import run_sync
+
+DISCOVERED_FIELDS = {"team": "Team", "epic_link": "Epic Link"}
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -133,13 +148,139 @@ METRICS: dict[str, tuple[Metric, str]] = {
 
 
 @app.command()
-def init(profile: ProfileOpt = None, json_: JsonOpt = False, csv_: CsvOpt = False) -> None:
+def init(
+    profile: Annotated[
+        str, typer.Option("--profile", help="Name of the profile to write.")
+    ] = "default",
+    site: Annotated[
+        str | None, typer.Option("--site", help="e.g. https://example.atlassian.net")
+    ] = None,
+    email: Annotated[str | None, typer.Option("--email", help="Atlassian account email.")] = None,
+    jql: Annotated[
+        str | None, typer.Option("--jql", help="JQL that defines what is measured.")
+    ] = None,
+    save_token: Annotated[
+        bool | None,
+        typer.Option("--save-token/--no-save-token", help="Save the API token to the keyring."),
+    ] = None,
+    json_: JsonOpt = False,
+    csv_: CsvOpt = False,
+) -> None:
     """Create a profile: validate credentials, discover fields and statuses."""
+    with _reported_errors():
+        fmt = _format(json_, csv_)
+        site = _normalize_site(site or typer.prompt("Jira site", err=True))
+        email = email or typer.prompt("Email", err=True)
+        token = os.environ.get(auth.ENV_VAR) or typer.prompt("API token", hide_input=True, err=True)
+        if save_token is None:
+            save_token = typer.confirm("Save the token to the keyring?", default=True, err=True)
+        jql = jql or typer.prompt("JQL", err=True)
+
+        with JiraClient(site, email, token) as client:
+            try:
+                me = client.myself()
+            except JiraError as e:
+                if e.status in (401, 403):
+                    raise JirastatError(
+                        f"Jira rejected the credentials for {email} at {site}"
+                    ) from e
+                raise
+            by_name = {f.get("name", "").lower(): f["id"] for f in reversed(client.fields())}
+            statuses = client.statuses()
+
+        try:
+            existing = config.load_profile(profile)
+        except ConfigError:
+            existing = None
+        made_default = config.save_profile(
+            Profile(
+                name=profile,
+                site=site,
+                email=email,
+                jql=jql,
+                changelog_source=existing.changelog_source if existing else "bulk",
+                fields={
+                    key: by_name[name.lower()]
+                    for key, name in DISCOVERED_FIELDS.items()
+                    if name.lower() in by_name
+                },
+                stages=existing.stages if existing else {},
+                filters=existing.filters if existing else {},
+            )
+        )
+        if save_token:
+            auth.save_token(email, token)
+
+        notes = [f"profile {profile!r} written to {config.config_path()}"]
+        if made_default:
+            notes.append(f"{profile!r} is the default profile")
+        notes.append(
+            "API token saved to the keyring"
+            if save_token
+            else f"API token not saved; set {auth.ENV_VAR} before `jirastat sync`"
+        )
+        notes.append("edit [profiles.<name>.stages] in the config to override a status's stage")
+        rows = [
+            {
+                "status": s["name"],
+                "category": s.get("statusCategory", {}).get("key"),
+                "stage": derive.default_stage(s.get("statusCategory", {}).get("key")),
+            }
+            for s in sorted(statuses, key=lambda s: s["name"].lower())
+        ]
+        meta = {"profile": profile, "site": site, "user": me.get("displayName"), "notes": notes}
+        output.render(Result(rows, meta), fmt)
+
+
+def _normalize_site(site: str) -> str:
+    site = site.strip().rstrip("/")
+    return site if site.startswith(("https://", "http://")) else f"https://{site}"
 
 
 @app.command()
-def sync(profile: ProfileOpt = None, json_: JsonOpt = False, csv_: CsvOpt = False) -> None:
+def sync(
+    profile: ProfileOpt = None,
+    full: Annotated[
+        bool, typer.Option("--full", help="Empty the store and fetch everything.")
+    ] = False,
+    changelog_source: Annotated[
+        str | None,
+        typer.Option("--changelog-source", help="bulk or per-issue. Default: the profile's."),
+    ] = None,
+    json_: JsonOpt = False,
+    csv_: CsvOpt = False,
+) -> None:
     """Fetch issues and changelogs into the local store."""
+    with _reported_errors():
+        fmt = _format(json_, csv_)
+        if changelog_source is not None and changelog_source not in CHANGELOG_SOURCES:
+            raise JirastatError(f"--changelog-source must be one of {', '.join(CHANGELOG_SOURCES)}")
+        prof = config.load_profile(profile)
+        token = auth.get_token(prof.email)
+        with (
+            Store(config.store_path(prof.name)) as store,
+            JiraClient(prof.site, prof.email, token) as client,
+        ):
+            report = run_sync(
+                store,
+                client,
+                prof,
+                full=full,
+                changelog_source=changelog_source,
+                progress=lambda message: typer.echo(message, err=True),
+            )
+        notes = []
+        if report.removed:
+            noun = "issue" if report.removed == 1 else "issues"
+            notes.append(f"removed {report.removed} {noun} no longer in scope")
+        row = {
+            "mode": "full" if report.full else "incremental",
+            "fetched": report.fetched,
+            "changelogs": report.changelogs,
+            "removed": report.removed,
+            "total": report.total,
+        }
+        output.render(Result([row], {"profile": prof.name, "notes": notes}), fmt)
 
 
 for _name, (_metric, _help) in METRICS.items():
@@ -149,3 +290,10 @@ for _name, (_metric, _help) in METRICS.items():
 @app.command()
 def fields(json_: JsonOpt = False, csv_: CsvOpt = False) -> None:
     """The fields available to --where."""
+    with _reported_errors():
+        rows = [
+            {"name": f.name, "kind": f.kind, "type": f.type, "description": f.description}
+            for f in FIELDS.values()
+        ]
+        notes = ["durations are days (12h, 3d, 2w); dates are YYYY-MM-DD or relative (-30d)"]
+        output.render(Result(rows, {"notes": notes}), _format(json_, csv_))

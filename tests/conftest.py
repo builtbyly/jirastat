@@ -58,7 +58,7 @@ def cli():
 
     runner = CliRunner()
 
-    def invoke(*args, env=None):
-        return runner.invoke(app, list(args), env=env)
+    def invoke(*args, env=None, input=None):
+        return runner.invoke(app, list(args), env=env, input=input)
 
     return invoke
