@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import re
 
 import pytest
 
@@ -63,7 +64,7 @@ def test_table_is_the_default(cli, golden_env):
     assert result.exit_code == 0, result.output
     assert "ABC-3" in result.stdout
     assert "ABC-6" in result.stdout
-    assert "cycle_time" in result.stdout
+    assert "cycle" in result.stdout
     assert "ABC-2" not in result.stdout
 
 
@@ -185,3 +186,41 @@ def test_help_command_shows_the_overview_each_command_and_the_topics(cli):
     unknown = cli("help", "nope")
     assert unknown.exit_code == 1
     assert "jirastat help" in unknown.stderr
+
+
+ALL_TIME = ("--since", "2020-01-01")
+
+
+def test_single_row_tables_print_one_labeled_metric_per_line(cli, golden_env):
+    out = cli("cycle", *ALL_TIME).stdout
+
+    assert "…" not in out
+    lines = {line.split("│")[1].strip(): line for line in out.splitlines() if line.count("│") == 3}
+    assert "cycle p85" in lines and "flow efficiency p50" in lines
+    assert lines["cycle p85"].split("│")[2].strip().endswith("d")
+    assert lines["flow efficiency p50"].split("│")[2].strip().endswith("%")
+
+
+def test_tables_name_the_window(cli, golden_env):
+    out = cli("cycle", *ALL_TIME).stdout
+
+    assert "resolved 2020-01-01 → 2025-04-01" in out
+
+
+def test_multi_row_tables_keep_full_labels_and_round_values(cli, golden_env):
+    out = cli("status-time", *ALL_TIME).stdout
+
+    assert "…" not in out
+    assert "median" in out and "share" in out
+    assert not re.search(r"\d\.\d{3}", out)
+
+
+def test_only_the_summary_column_shrinks_on_a_narrow_terminal(cli, golden_env):
+    out = cli("rework", *ALL_TIME, env={"COLUMNS": "70"}).stdout
+
+    header = next(line for line in out.splitlines() if "key" in line)
+    assert "back-transitions" in header and "status" in header
+    for line in out.splitlines():
+        cells = [c.strip() for c in line.split("│")[1:-1]]
+        if cells and cells[0].startswith("ABC-"):
+            assert "…" not in cells[0] and "…" not in "".join(cells[2:])
