@@ -5,6 +5,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import httpx
+import respx
+
+from jirastat.config import Profile
+from jirastat.jira.client import JiraClient
+from jirastat.store import Store
+from jirastat.sync import run_sync
 
 SITE = "https://example.atlassian.net"
 API = f"{SITE}/rest/api/3"
@@ -221,3 +227,118 @@ class FakeJira:
     def _per_issue(self, request, issue_id):
         histories = self._by_id()[issue_id].histories
         return httpx.Response(200, json=per_issue_page(histories, 0, len(histories)))
+
+
+GOLDEN_NOW = at("2025-04-01")
+GOLDEN_STAGES = {"blocked": "queue"}
+
+
+def golden_issues() -> list[FakeIssue]:
+    """The hand-computed dataset behind the derive and metric tests. Day counts below are
+    calendar days; `Blocked` is overridden to the queue stage by GOLDEN_STAGES."""
+    return [
+        # queue -> done, never active: resolved 02-11, lead 10, excluded from cycle time.
+        make_issue("ABC-1", "2025-02-01", "Task", transitions=[("2025-02-11", "To Do", "Done")]),
+        # straight flow: cycle 5, lead 10, active 5, wait 5.
+        make_issue(
+            "ABC-2",
+            "2025-01-10",
+            "Story",
+            ["backend"],
+            [("2025-01-15", "To Do", "In Progress"), ("2025-01-20", "In Progress", "Done")],
+            assignee="Dev Two",
+            epic="ABC-100",
+            changes=[("2025-01-12", "assignee", None, "Dev Two")],
+        ),
+        # reopen: cycle 9, lead 11, active 2 + 2, wait 7, one reopen.
+        make_issue(
+            "ABC-3",
+            "2025-02-01",
+            "Bug",
+            ["backend"],
+            [
+                ("2025-02-03", "To Do", "In Progress"),
+                ("2025-02-05", "In Progress", "Done"),
+                ("2025-02-10", "Done", "In Progress"),
+                ("2025-02-12", "In Progress", "Done"),
+            ],
+        ),
+        # back-transition: cycle 8, lead 9, active 2 + 4, wait 3.
+        make_issue(
+            "ABC-4",
+            "2025-03-01",
+            "Story",
+            ["frontend"],
+            [
+                ("2025-03-02", "To Do", "In Progress"),
+                ("2025-03-04", "In Progress", "To Do"),
+                ("2025-03-06", "To Do", "In Progress"),
+                ("2025-03-10", "In Progress", "Done"),
+            ],
+            epic="ABC-100",
+        ),
+        # stage override and two labels: cycle 10, lead 12, active 2 + 6, wait 4.
+        make_issue(
+            "ABC-5",
+            "2025-03-03",
+            "Story",
+            ["backend", "frontend"],
+            [
+                ("2025-03-05", "To Do", "In Progress"),
+                ("2025-03-07", "In Progress", "Blocked"),
+                ("2025-03-09", "Blocked", "In Progress"),
+                ("2025-03-15", "In Progress", "Done"),
+            ],
+        ),
+        # open and aged: active since 03-02, age 30 at GOLDEN_NOW.
+        make_issue(
+            "ABC-6",
+            "2025-02-15",
+            "Bug",
+            ["frontend"],
+            [("2025-03-02", "To Do", "In Progress")],
+            assignee="Dev One",
+        ),
+        # open in the queue: no age.
+        make_issue("ABC-7", "2025-03-20", "Task"),
+        # resolved before the default 90-day window: cycle 10, lead 11.
+        make_issue(
+            "ABC-8",
+            "2024-09-01",
+            "Story",
+            transitions=[
+                ("2024-09-02", "To Do", "In Progress"),
+                ("2024-09-12", "In Progress", "Done"),
+            ],
+        ),
+        # open, age 9.
+        make_issue(
+            "ABC-9", "2025-03-20", "Task", ["backend"], [("2025-03-23", "To Do", "In Progress")]
+        ),
+        # open, age 2.
+        make_issue(
+            "ABC-10", "2025-03-28", "Story", transitions=[("2025-03-30", "To Do", "In Progress")]
+        ),
+    ]
+
+
+def golden_profile(name: str = "team", stages: dict | None = None, **overrides):
+    return Profile(
+        name=name,
+        site=SITE,
+        email="you@example.com",
+        jql="project = ABC",
+        stages=GOLDEN_STAGES if stages is None else stages,
+        **overrides,
+    )
+
+
+def build_store(path, issues=None, profile=None, synced_at=GOLDEN_NOW):
+    """Sync `issues` (the golden dataset by default) through a mocked Jira into a store."""
+    fake = FakeJira(golden_issues() if issues is None else issues)
+    store = Store(path)
+    with respx.mock(assert_all_called=False) as router:
+        fake.install(router)
+        with JiraClient(SITE, "you@example.com", "token") as client:
+            run_sync(store, client, profile or golden_profile(), clock=lambda: synced_at)
+    return store

@@ -97,6 +97,26 @@ CREATE TABLE IF NOT EXISTS issue_metrics (
     reopens INTEGER,
     back_transitions INTEGER
 );
+CREATE OR REPLACE MACRO issue_view(now) AS TABLE
+SELECT
+    i.*,
+    coalesce(l.labels, []::VARCHAR[]) AS labels,
+    m.first_active_at,
+    m.last_done_at,
+    m.cycle_time,
+    m.lead_time,
+    m.wait_time,
+    m.active_time,
+    m.flow_efficiency,
+    m.reopens,
+    m.back_transitions,
+    CASE WHEN i.stage = 'active'
+        THEN date_diff('microsecond', m.first_active_at, now) / 86400000000.0 END AS age
+FROM issues i
+LEFT JOIN issue_metrics m USING (issue_id)
+LEFT JOIN (
+    SELECT issue_id, list(label ORDER BY label) AS labels FROM issue_labels GROUP BY issue_id
+) l USING (issue_id);
 """
 
 

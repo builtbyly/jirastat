@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from jirastat import clock as clock_module
+from jirastat import derive
 from jirastat.clock import Clock
 from jirastat.config import Profile
 from jirastat.jira.changelog import make_source
@@ -98,6 +99,7 @@ def run_sync(
             [jql_hash(jql), started, timezone, source_name],
         )
 
+    derive.rebuild(store, profile.stages)
     return SyncReport(
         full=full,
         fetched=len(issues),
