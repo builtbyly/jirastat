@@ -195,29 +195,178 @@ def test_help_command_shows_the_overview_each_command_and_the_topics(cli):
     assert "jirastat help" in unknown.stderr
 
 
-ALL_TIME = ("--since", "2020-01-01")
+GLOSSARY = "Terms explained: jirastat help stages · jirastat help metrics"
+TABLE_COMMANDS = [
+    ["cycle"],
+    ["cycle", "--group-by", "label"],
+    ["throughput"],
+    ["throughput", "--group-by", "type"],
+    ["aging"],
+    ["aging", "--group-by", "label"],
+    ["rework"],
+    ["rework", "--group-by", "type"],
+    ["status-time"],
+    ["status-time", "--group-by", "type"],
+    ["issues"],
+    ["issues", "--group-by", "label"],
+    ["fields"],
+]
 
 
-def test_tables_name_the_window(cli, golden_env):
-    out = cli("cycle", *ALL_TIME).stdout
-
-    assert "resolved 2020-01-01 → 2025-04-01" in out
-
-
-def test_multi_row_tables_keep_full_labels_and_round_values(cli, golden_env):
-    out = cli("status-time", *ALL_TIME).stdout
-
-    assert "…" not in out
-    assert "median" in out and "share" in out
-    assert not re.search(r"\d\.\d{3}", out)
+def table_lines(cli, *args, columns=200):
+    result = cli(*args, env={"COLUMNS": str(columns)})
+    assert result.exit_code == 0, result.output
+    return result.stdout.splitlines()
 
 
-def test_only_the_summary_column_shrinks_on_a_narrow_terminal(cli, golden_env):
-    out = cli("rework", *ALL_TIME, env={"COLUMNS": "70"}).stdout
+def cells(lines, first):
+    return next(line.split() for line in lines if line.split()[:1] == [first])
 
-    header = next(line for line in out.splitlines() if "key" in line)
-    assert "back-transitions" in header and "status" in header
-    for line in out.splitlines():
-        cells = [c.strip() for c in line.split("│")[1:-1]]
-        if cells and cells[0].startswith("ABC-"):
-            assert "…" not in cells[0] and "…" not in "".join(cells[2:])
+
+@pytest.mark.parametrize("command", TABLE_COMMANDS, ids=" ".join)
+def test_tables_fit_an_80_column_terminal_without_cutting_numbers_keys_or_headers(
+    cli, golden_env, command
+):
+    lines = table_lines(cli, *command, columns=80)
+    data = json_output(cli(*command, "--json"))["data"]
+
+    assert max(len(line) for line in lines) <= 80
+    assert not re.search(r"[\d.]…", "\n".join(lines))
+    header = lines[next(i for i, line in enumerate(lines) if line.strip().startswith("─")) - 1]
+    assert "…" not in header
+    for row in data:
+        if "key" in row:
+            line = next(line for line in lines if f" {row['key']} " in f" {line} ")
+            assert row["status"] in line
+
+
+@pytest.mark.parametrize(
+    ("command", "title"),
+    [
+        (["cycle"], "Cycle time (calendar days, resolved 2025-01-01 → 2025-04-01)"),
+        (
+            ["throughput", "--group-by", "month"],
+            "Throughput (issues per month, resolved 2025-01-01 → 2025-04-01)",
+        ),
+        (["aging"], "Aging (calendar days since first active)"),
+        (["rework", "--by", "created"], "Reworked issues (created 2025-01-01 → 2025-04-01)"),
+        (["status-time"], "Time in status (calendar days, resolved 2025-01-01 → 2025-04-01)"),
+        (["issues"], "Issues (calendar days)"),
+        (["issues", "--since", "2025-03-15"], "Issues (calendar days, resolved since 2025-03-15)"),
+    ],
+)
+def test_each_table_has_a_title_naming_what_the_unit_and_the_window(
+    cli, golden_env, command, title
+):
+    assert table_lines(cli, *command)[0] == title
+
+
+def test_cells_hold_numbers_at_one_decimal_without_unit_suffixes(cli, golden_env):
+    lines = table_lines(cli, "cycle")
+
+    assert cells(lines, "metric") == ["metric", "n", "mean", "p50", "p85", "p95", "unit"]
+    assert cells(lines, "wait") == ["wait", "4", "4.8", "4.5", "6.1", "6.7", "days"]
+    assert cells(lines, "flow_efficiency") == [
+        "flow_efficiency",
+        "4",
+        "54.9",
+        "58.3",
+        "66.7",
+        "66.7",
+        "%",
+    ]
+
+
+def test_ratio_columns_show_percent_in_the_table_and_fractions_in_json(cli, golden_env):
+    lines = table_lines(cli, "status-time")
+    data = json_output(cli("status-time", "--json"))["data"]
+
+    assert cells(lines, "status") == [
+        "status",
+        "stage",
+        "issues",
+        "median",
+        "p85",
+        "total",
+        "share%",
+    ]
+    assert cells(lines, "In")[-1] == "44.2"
+    assert data[0]["share"] == pytest.approx(23 / 52)
+
+
+def test_tables_use_short_headers_and_csv_the_field_names(cli, golden_env):
+    lines = table_lines(cli, "issues")
+    csv_header = cli("issues", "--format", "csv").stdout.splitlines()[0]
+
+    assert cells(lines, "key") == [
+        "key",
+        "summary",
+        "type",
+        "status",
+        "stage",
+        "created",
+        "resolved",
+        "cycle",
+        "lead",
+        "wait",
+        "active",
+        "flow",
+        "eff%",
+        "age",
+        "reopens",
+        "back-transitions",
+    ]
+    assert csv_header == (
+        "key,summary,type,status,stage,created,resolved,cycle_time,lead_time,wait_time,"
+        "active_time,flow_efficiency,age,reopens,back_transitions"
+    )
+
+
+def test_missing_values_print_as_a_dash(cli, golden_env):
+    abc7 = cells(table_lines(cli, "issues"), "ABC-7")
+
+    assert abc7[-10:] == ["2025-03-20", "-", "-", "-", "-", "-", "-", "-", "0", "0"]
+
+
+def test_single_row_summaries_print_as_key_value_tables(cli, golden_env):
+    rework = [line.split() for line in table_lines(cli, "rework")]
+    throughput = [line.split() for line in table_lines(cli, "throughput")]
+    by_type = [line.split() for line in table_lines(cli, "rework", "--group-by", "type")]
+
+    assert ["key", "value"] in rework
+    assert ["share%", "60.0"] in rework and ["back-transitions", "2"] in rework
+    assert ["weeks", "14"] in throughput and ["total", "5"] in throughput
+    assert ["type", "issues", "reworked", "share%", "reopens", "back-transitions"] in by_type
+    assert ["Story", "3", "2", "66.7", "0", "2"] in by_type
+
+
+def test_columns_that_do_not_fit_are_dropped_with_a_note(cli, golden_env):
+    narrow = "\n".join(table_lines(cli, "issues", columns=80))
+    wide = "\n".join(table_lines(cli, "issues", columns=200))
+
+    assert "7 more columns in a wider terminal or with --format csv" in narrow
+    assert "back-transitions" not in narrow
+    assert "back-transitions" in wide and "more column" not in wide
+
+
+@pytest.mark.parametrize("command", METRIC_COMMANDS)
+def test_metric_tables_end_with_the_pointer_to_the_glossary(cli, golden_env, command):
+    csv_result = cli(command, "--format", "csv")
+
+    assert table_lines(cli, command)[-1] == GLOSSARY
+    assert "jirastat help" not in cli(command, "--json").stdout
+    assert "jirastat help" not in csv_result.stdout + csv_result.stderr
+
+
+def test_statistics_tables_explain_their_abbreviations_under_the_notes(cli, golden_env):
+    lines = table_lines(cli, "cycle")
+
+    assert lines[-3:] == [
+        "1 resolved issue left out of cycle time: never entered an active stage",
+        "pXX: XX% of issues took at most this long · n: issues counted",
+        GLOSSARY,
+    ]
+
+
+def test_tables_carry_no_color_codes_when_piped(cli, golden_env):
+    assert "\x1b[" not in cli("cycle").stdout

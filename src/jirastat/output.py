@@ -1,10 +1,13 @@
 import csv
 import json
+import shutil
 import sys
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from rich import box
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
@@ -18,14 +21,44 @@ class OutputFormat(StrEnum):
     CSV = "csv"
 
 
-def render(result: Result, fmt: OutputFormat = OutputFormat.TABLE) -> None:
+@dataclass(frozen=True)
+class View:
+    """How a command's result reads as a table; JSON and CSV ignore it. `unit` and
+    `summary_title` may name keys of the result's meta, such as {bucket}."""
+
+    title: str
+    unit: str = ""
+    flex: str | None = None
+    optional: tuple[str, ...] = ()
+    summary_title: str = ""
+    legend: str = ""
+
+
+TABLE_HEADERS = {
+    "cycle_time": "cycle",
+    "lead_time": "lead",
+    "wait_time": "wait",
+    "active_time": "active",
+    "flow_efficiency": "flow eff%",
+    "back_transitions": "back-transitions",
+    "median_days": "median",
+    "p85_days": "p85",
+    "total_days": "total",
+    "share": "share%",
+}
+PERCENT = frozenset({"flow_efficiency", "share"})
+FLEX_MIN_WIDTH = 12
+FALLBACK_TERMINAL_SIZE = (160, 24)
+
+
+def render(result: Result, fmt: OutputFormat, view: View) -> None:
     if fmt is OutputFormat.JSON:
         payload = {"meta": result.meta, "data": result.rows}
         sys.stdout.write(json.dumps(payload, default=_json_default, indent=2) + "\n")
     elif fmt is OutputFormat.CSV:
         _csv(result)
     else:
-        _table(result)
+        _table(result, view)
 
 
 def _json_default(value: Any) -> Any:
@@ -60,111 +93,114 @@ def _csv_cell(value: Any) -> Any:
     return "" if value is None else value
 
 
-DAYS = "days"
-RATIO = "ratio"
-DATE = "date"
-
-COLUMNS: dict[str, tuple[str, str | None]] = {
-    "cycle_p50": ("cycle p50", DAYS),
-    "cycle_p85": ("cycle p85", DAYS),
-    "cycle_p95": ("cycle p95", DAYS),
-    "lead_p50": ("lead p50", DAYS),
-    "lead_p85": ("lead p85", DAYS),
-    "lead_p95": ("lead p95", DAYS),
-    "wait_mean": ("wait mean", DAYS),
-    "active_mean": ("active mean", DAYS),
-    "flow_efficiency_p50": ("flow efficiency p50", RATIO),
-    "cycle_time": ("cycle", DAYS),
-    "lead_time": ("lead", DAYS),
-    "wait_time": ("wait", DAYS),
-    "active_time": ("active", DAYS),
-    "age": ("age", DAYS),
-    "flow_efficiency": ("flow eff.", RATIO),
-    "median_days": ("median", DAYS),
-    "p85_days": ("p85", DAYS),
-    "total_days": ("total", DAYS),
-    "share": ("share", RATIO),
-    "cv": ("variation (cv)", RATIO),
-    "stdev": ("std dev", None),
-    "back_transitions": ("back-transitions", None),
-    "created": ("created", DATE),
-    "resolved": ("resolved", DATE),
-}
-TEXT_MAX_WIDTH = 48
-FLEXIBLE = {"summary"}
-
-
-def _label(column: str) -> str:
-    return COLUMNS.get(column, (column.replace("_", " "), None))[0]
+def _header(column: str) -> str:
+    return TABLE_HEADERS.get(column, column)
 
 
 def _cell(column: str, value: Any) -> str:
     if value is None:
-        return ""
-    kind = COLUMNS.get(column, ("", None))[1]
-    if kind == DAYS:
-        return f"{value:.1f}d"
-    if kind == RATIO:
-        return f"{value:.0%}"
-    if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d" if kind == DATE else "%Y-%m-%d %H:%M")
+        return "-"
+    if column in PERCENT:
+        return f"{value * 100:.1f}"
     if isinstance(value, float):
         return f"{value:.1f}"
-    if isinstance(value, list):
-        return ", ".join(map(str, value))
+    if isinstance(value, datetime):
+        return f"{value:%Y-%m-%d}"
     return str(value)
 
 
-def _is_numeric(rows: list[dict], column: str) -> bool:
-    return all(isinstance(r.get(column), int | float | type(None)) for r in rows)
-
-
-def _vertical_table(row: dict, title: str | None = None) -> Table:
-    table = Table(title=title, show_header=False)
-    table.add_column(no_wrap=True)
-    table.add_column(justify="right", no_wrap=True)
-    for column, value in row.items():
-        table.add_row(_label(column), _cell(column, value))
-    return table
-
-
-def _rich_table(rows: list[dict], title: str | None = None) -> Table:
-    if len(rows) == 1:
-        return _vertical_table(rows[0], title)
-    columns = _columns(rows)
-    table = Table(title=title)
-    for column in columns:
-        label = _label(column)
-        if column in FLEXIBLE:
-            table.add_column(label, overflow="ellipsis", no_wrap=True, max_width=TEXT_MAX_WIDTH)
-            continue
-        cells = [_cell(column, r.get(column)) for r in rows]
-        width = max([len(label), *map(len, cells)])
-        justify = "right" if _is_numeric(rows, column) else "left"
-        table.add_column(label, justify=justify, no_wrap=True, min_width=width)
-    for row in rows:
-        table.add_row(*(Text(_cell(c, row.get(c))) for c in columns))
-    return table
-
-
-def _window_line(meta: dict) -> str | None:
-    window = meta.get("window")
-    if not window or not window.get("since"):
-        return None
-    since, until = (str(window[k])[:10] for k in ("since", "until"))
-    return f"{meta.get('by') or 'resolved'} {since} → {until}"
-
-
-def _table(result: Result) -> None:
-    console = Console()
-    window = _window_line(result.meta)
-    if window:
-        console.print(window, style="dim", markup=False)
+def _table(result: Result, view: View) -> None:
+    width = shutil.get_terminal_size(FALLBACK_TERMINAL_SIZE).columns
+    console = Console(width=width)
+    meta = result.meta
+    _line(console, _title(view, meta))
+    trailer = "no matching issues"
     if result.rows:
-        console.print(_rich_table(result.rows))
-    else:
-        console.print("no matching issues", style="dim", markup=False)
-    if result.meta.get("summary"):
-        console.print(_rich_table(result.meta["summary"], title="summary"))
-    for note in result.meta.get("notes", []):
-        console.print(note, style="dim", markup=False)
+        table, hidden = _fitted_table(result.rows, width, view.flex, view.optional)
+        console.print(table)
+        trailer = ""
+        if hidden:
+            plural = "s" if hidden > 1 else ""
+            trailer = f"{hidden} more column{plural} in a wider terminal or with --format csv"
+    if trailer:
+        _line(console, trailer)
+    summary = meta.get("summary")
+    if summary:
+        if trailer:
+            console.print()
+        _line(console, view.summary_title.format_map(meta))
+        console.print(
+            _key_value_table(summary[0])
+            if len(summary) == 1
+            else _fitted_table(summary, width, None, ())[0]
+        )
+    for line in [*meta.get("notes", []), *view.legend.splitlines()]:
+        _line(console, line)
+
+
+def _line(console: Console, text: str) -> None:
+    console.print(text, markup=False, highlight=False, emoji=False)
+
+
+def _title(view: View, meta: dict) -> str:
+    details = [part for part in (view.unit.format_map(meta), _window(meta)) if part]
+    return f"{view.title} ({', '.join(details)})" if details else view.title
+
+
+def _window(meta: dict) -> str:
+    window = meta.get("window")
+    if not window:
+        return ""
+    since, until, by = window["since"], window["until"], meta["by"]
+    if since and until:
+        return f"{by} {since:%Y-%m-%d} → {until:%Y-%m-%d}"
+    return f"{by} since {since:%Y-%m-%d}" if since else f"{by} before {until:%Y-%m-%d}"
+
+
+def _fitted_table(
+    rows: list[dict], width: int, flex: str | None, optional: tuple[str, ...]
+) -> tuple[Table, int]:
+    """A table of the columns that fit `width`, dropping `optional` ones in order, and how
+    many it dropped. Only `flex` shrinks, down to FLEX_MIN_WIDTH, cutting text with …."""
+    columns = _columns(rows)
+    cells = {column: [_cell(column, row.get(column)) for row in rows] for column in columns}
+    natural = {column: max(len(_header(column)), *map(len, cells[column])) for column in columns}
+    needed = dict(natural)
+    if flex in needed:
+        needed[flex] = min(natural[flex], FLEX_MIN_WIDTH)
+    shown = list(columns)
+    for column in optional:
+        if _table_width(needed, shown) <= width:
+            break
+        if column in shown:
+            shown.remove(column)
+    expand = flex in shown and _table_width(natural, shown) > width
+    table = Table(box=box.SIMPLE_HEAD, pad_edge=False, expand=expand)
+    for column in shown:
+        numeric = any(isinstance(row.get(column), int | float) for row in rows)
+        table.add_column(
+            _header(column),
+            justify="right" if numeric else "left",
+            no_wrap=True,
+            overflow="ellipsis",
+            ratio=1 if expand and column == flex else None,
+            min_width=needed[column],
+        )
+    for index in range(len(rows)):
+        table.add_row(*(Text(cells[column][index]) for column in shown))
+    return table, len(columns) - len(shown)
+
+
+def _table_width(widths: dict[str, int], shown: list[str]) -> int:
+    """Width of a SIMPLE_HEAD table without edge padding: one-space edges, and a divider
+    plus a space of padding on each side between columns."""
+    return sum(widths[column] for column in shown) + 3 * (len(shown) - 1) + 2
+
+
+def _key_value_table(row: dict) -> Table:
+    table = Table(box=box.SIMPLE_HEAD, pad_edge=False)
+    table.add_column("key", no_wrap=True)
+    table.add_column("value", justify="right", no_wrap=True)
+    for column, value in row.items():
+        table.add_row(Text(_header(column)), Text(_cell(column, value)))
+    return table

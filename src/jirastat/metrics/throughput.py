@@ -57,6 +57,7 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
         """,
     )
     meta = base_meta(flt, window, window.by, group_by)
+    meta["bucket"] = bucket
     meta["counts"]["issues"] = count_issues(store, selection)
     meta["summary"] = [
         _variation(series, key, bucket, [r["issues"] for r in group])

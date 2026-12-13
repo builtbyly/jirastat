@@ -26,6 +26,8 @@ from jirastat.sync import run_sync
 from jirastat.topics import TOPICS
 
 DISCOVERED_FIELDS = {"team": "Team", "epic_link": "Epic Link"}
+GLOSSARY = "Terms explained: jirastat help stages · jirastat help metrics"
+STATS_LEGEND = "pXX: XX% of issues took at most this long · n: issues counted"
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -101,7 +103,7 @@ def _open_store(profile: Profile) -> Iterator[Store]:
         yield store
 
 
-def _metric_command(metric: Metric):
+def _metric_command(metric: Metric, view: output.View):
     def command(
         profile: ProfileOpt = None,
         fmt: FormatOpt = output.OutputFormat.TABLE,
@@ -137,21 +139,84 @@ def _metric_command(metric: Metric):
             with _open_store(prof) as store:
                 result = metric(store, flt, window, group_by, lambda: now)
             result.meta = {"profile": prof.name, **result.meta}
-            output.render(result, fmt)
+            output.render(result, fmt, view)
 
     return command
 
 
-METRICS: dict[str, tuple[Metric, str]] = {
+METRICS: dict[str, tuple[Metric, str, output.View]] = {
     "cycle": (
         cycle.run,
         "n, mean, p50, p85 and p95 of cycle, lead, wait and active time and flow efficiency.",
+        output.View("Cycle time", "calendar days", legend=f"{STATS_LEGEND}\n{GLOSSARY}"),
     ),
-    "throughput": (throughput.run, "Resolved issues per ISO week, with variation statistics."),
-    "aging": (aging.run, "Open active issues ranked by age against the cycle time p50/p85."),
-    "rework": (rework.run, "Share of issues with reopens or back-transitions."),
-    "status-time": (status_time.run, "Time spent in each status."),
-    "issues": (issues.run, "The issues behind any number, with every derived field."),
+    "throughput": (
+        throughput.run,
+        "Resolved issues per ISO week, with variation statistics.",
+        output.View(
+            "Throughput",
+            "issues per {bucket}",
+            summary_title="Variation across {bucket}s",
+            legend="stdev: standard deviation · cv: stdev / mean, higher means less predictable"
+            f"\n{GLOSSARY}",
+        ),
+    ),
+    "aging": (
+        aging.run,
+        "Open active issues ranked by age against the cycle time p50/p85.",
+        output.View(
+            "Aging",
+            "calendar days since first active",
+            flex="summary",
+            optional=("type",),
+            legend=f"> p85, > p50: older than the reference p85 or p50 cycle time\n{GLOSSARY}",
+        ),
+    ),
+    "rework": (
+        rework.run,
+        "Share of issues with reopens or back-transitions.",
+        output.View(
+            "Reworked issues",
+            flex="summary",
+            optional=("type", "status"),
+            summary_title="Rework totals",
+            legend=f"rework: reopens + back-transitions · share%: reworked / issues\n{GLOSSARY}",
+        ),
+    ),
+    "status-time": (
+        status_time.run,
+        "Time spent in each status.",
+        output.View(
+            "Time in status",
+            "calendar days",
+            optional=("stage",),
+            legend="p85: 85% of issues spent at most this long in the status · "
+            f"share%: of all time\n{GLOSSARY}",
+        ),
+    ),
+    "issues": (
+        issues.run,
+        "The issues behind any number, with every derived field.",
+        output.View(
+            "Issues",
+            "calendar days",
+            flex="summary",
+            optional=(
+                "back_transitions",
+                "reopens",
+                "created",
+                "flow_efficiency",
+                "wait_time",
+                "active_time",
+                "stage",
+                "resolved",
+                "type",
+                "lead_time",
+            ),
+            legend="-: does not apply, such as cycle for an open issue or age for a resolved one"
+            f"\n{GLOSSARY}",
+        ),
+    ),
 }
 
 
@@ -238,7 +303,7 @@ def init(
             for s in sorted(statuses, key=lambda s: s["name"].lower())
         ]
         meta = {"profile": profile, "site": site, "user": me.get("displayName"), "notes": notes}
-        output.render(Result(rows, meta), fmt)
+        output.render(Result(rows, meta), fmt, output.View("Statuses and their default stages"))
 
 
 def _normalize_site(site: str) -> str:
@@ -289,11 +354,13 @@ def sync(
             "removed": report.removed,
             "total": report.total,
         }
-        output.render(Result([row], {"profile": prof.name, "notes": notes}), fmt)
+        output.render(
+            Result([row], {"profile": prof.name, "notes": notes}), fmt, output.View("Sync")
+        )
 
 
-for _name, (_metric, _help) in METRICS.items():
-    app.command(_name, help=_help)(_metric_command(_metric))
+for _name, (_metric, _help, _view) in METRICS.items():
+    app.command(_name, help=_help)(_metric_command(_metric, _view))
 
 
 @app.command()
@@ -306,7 +373,8 @@ def fields(fmt: FormatOpt = output.OutputFormat.TABLE, as_json: JsonOpt = False)
             for f in FIELDS.values()
         ]
         notes = ["durations are days (12h, 3d, 2w); dates are YYYY-MM-DD or relative (-30d)"]
-        output.render(Result(rows, {"notes": notes}), fmt)
+        view = output.View("Fields for --where", flex="description")
+        output.render(Result(rows, {"notes": notes}), fmt, view)
 
 
 @app.command("help")

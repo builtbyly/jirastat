@@ -37,12 +37,12 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
     meta["reference"] = reference
     if reference["samples"]:
         meta["notes"].append(
-            f"reference: cycle time p50 {reference['p50']:.1f} d, p85 {reference['p85']:.1f} d "
-            f"over {reference['samples']} issues resolved in the last 90 days"
+            f"reference: cycle time p50 {reference['p50']:.1f}, p85 {reference['p85']:.1f} days, "
+            f"from {reference['samples']} issues resolved in the last 90 days"
         )
     else:
         meta["notes"].append(
-            "no issues resolved in the last 90 days match the filters; nothing to compare against"
+            "no issues resolved in the last 90 days match the filters, so nothing is marked"
         )
     if window.since is not None or window.until is not None:
         meta["notes"].append("aging has no window; --since and --until are ignored")

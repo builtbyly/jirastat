@@ -293,6 +293,7 @@ def test_throughput_counts_every_week_including_empty_ones(run):
     result = run(throughput.run)
 
     assert list(result.rows[0]) == ["week", "issues"]
+    assert result.meta["bucket"] == "week"
     assert [r["week"] for r in result.rows] == WEEKS
     counts = {r["week"]: r["issues"] for r in result.rows}
     assert counts == {
@@ -332,6 +333,7 @@ def test_throughput_group_by_type_gives_each_type_every_week(run):
 def test_throughput_group_by_month_switches_to_monthly_buckets(run):
     result = run(throughput.run, group_by="month")
 
+    assert result.meta["bucket"] == "month"
     assert [(r["month"], r["issues"]) for r in result.rows] == [
         ("2025-01", 1),
         ("2025-02", 2),
