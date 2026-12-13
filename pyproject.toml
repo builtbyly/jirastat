@@ -1,0 +1,37 @@
+[project]
+name = "jirastat"
+version = "0.1.0"
+description = "Sync a Jira Cloud project into DuckDB and compute flow metrics offline."
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb",
+    "httpx",
+    "keyring",
+    "rich",
+    "tomli-w",
+    "typer",
+]
+
+[project.scripts]
+jirastat = "jirastat.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "respx",
+    "ruff",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
