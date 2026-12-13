@@ -292,8 +292,9 @@ WEEKLY_STDEV = math.sqrt(101 / 182)
 def test_throughput_counts_every_week_including_empty_ones(run):
     result = run(throughput.run)
 
+    assert list(result.rows[0]) == ["week", "issues"]
     assert [r["week"] for r in result.rows] == WEEKS
-    counts = {r["week"]: r["count"] for r in result.rows}
+    counts = {r["week"]: r["issues"] for r in result.rows}
     assert counts == {
         week: {"2025-W04": 1, "2025-W07": 2, "2025-W11": 2}.get(week, 0) for week in WEEKS
     }
@@ -322,7 +323,7 @@ def test_throughput_group_by_type_gives_each_type_every_week(run):
     result = run(throughput.run, group_by="type")
 
     assert len(result.rows) == 3 * 14
-    story = {r["week"]: r["count"] for r in result.rows if r["type"] == "Story"}
+    story = {r["week"]: r["issues"] for r in result.rows if r["type"] == "Story"}
     assert (story["2025-W04"], story["2025-W11"], sum(story.values())) == (1, 2, 3)
     totals = {s["type"]: s["total"] for s in result.meta["summary"]}
     assert totals == {"Bug": 1, "Story": 3, "Task": 1}
@@ -331,7 +332,7 @@ def test_throughput_group_by_type_gives_each_type_every_week(run):
 def test_throughput_group_by_month_switches_to_monthly_buckets(run):
     result = run(throughput.run, group_by="month")
 
-    assert [(r["month"], r["count"]) for r in result.rows] == [
+    assert [(r["month"], r["issues"]) for r in result.rows] == [
         ("2025-01", 1),
         ("2025-02", 2),
         ("2025-03", 2),
@@ -342,7 +343,7 @@ def test_throughput_group_by_month_switches_to_monthly_buckets(run):
 def test_throughput_with_no_matching_issues_still_lists_the_weeks(run):
     result = run(throughput.run, where="reopens > 5")
 
-    assert [r["count"] for r in result.rows] == [0] * 14
+    assert [r["issues"] for r in result.rows] == [0] * 14
     assert result.meta["summary"][0]["cv"] is None
 
 

@@ -49,7 +49,7 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
             FROM selected
             GROUP BY ALL
         )
-        SELECT {series_column}b.bucket AS "{bucket}", coalesce(c.n, 0) AS count
+        SELECT {series_column}b.bucket AS "{bucket}", coalesce(c.n, 0) AS issues
         FROM series s
         CROSS JOIN buckets b
         LEFT JOIN counts c ON c.group_key IS NOT DISTINCT FROM s.group_key AND c.bucket = b.bucket
@@ -59,7 +59,7 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
     meta = base_meta(flt, window, window.by, group_by)
     meta["counts"]["issues"] = count_issues(store, selection)
     meta["summary"] = [
-        _variation(series, key, bucket, [r["count"] for r in group])
+        _variation(series, key, bucket, [r["issues"] for r in group])
         for key, group in groupby(rows, key=lambda r: r.get(series))
     ]
     meta["notes"] += multi_group_notes(store, selection, series)
