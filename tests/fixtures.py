@@ -1,0 +1,155 @@
+"""Builders for synthetic, Jira-shaped payloads. No value here comes from a real site."""
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+SITE = "https://example.atlassian.net"
+API = f"{SITE}/rest/api/3"
+
+STATUSES = {
+    "To Do": ("1", "new"),
+    "In Progress": ("3", "indeterminate"),
+    "Blocked": ("5", "indeterminate"),
+    "Done": ("10", "done"),
+    "Closed": ("11", "done"),
+}
+
+
+def at(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=UTC)
+
+
+def jira_time(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+
+
+def epoch_ms(moment: datetime) -> int:
+    return int(moment.timestamp() * 1000)
+
+
+def status_ref(name: str) -> dict:
+    status_id, category = STATUSES[name]
+    return {"id": status_id, "name": name, "statusCategory": {"key": category}}
+
+
+def status_payload() -> list[dict]:
+    return [status_ref(name) for name in STATUSES]
+
+
+@dataclass
+class FakeIssue:
+    id: str
+    key: str
+    json: dict
+    histories: list[dict] = field(default_factory=list)
+
+
+def make_issue(
+    key: str,
+    created: str,
+    type: str = "Story",
+    labels: tuple[str, ...] | list[str] = (),
+    transitions: list[tuple[str, str, str]] | tuple = (),
+    *,
+    summary: str | None = None,
+    assignee: str | None = None,
+    epic: str | None = None,
+    changes: list[tuple[str, str, str | None, str | None]] | tuple = (),
+    updated: str | None = None,
+) -> FakeIssue:
+    """`transitions` holds (at, from_status, to_status); `changes` holds other field edits
+    as (at, field, from_string, to_string)."""
+    issue_id = str(10000 + int(key.rsplit("-", 1)[1]))
+    events = [(when, "status", src, dst) for when, src, dst in transitions] + list(changes)
+    events.sort(key=lambda e: e[0])
+    histories = [
+        {
+            "id": f"{issue_id}{n:03d}",
+            "author": {"displayName": "Dev One"},
+            "created": jira_time(at(when)),
+            "items": [_item(fieldname, src, dst)],
+        }
+        for n, (when, fieldname, src, dst) in enumerate(events, start=1)
+    ]
+    status = transitions[-1][2] if transitions else "To Do"
+    last_event = max([created, *[e[0] for e in events]])
+    fields = {
+        "summary": summary or f"Summary of {key}",
+        "issuetype": {"name": type},
+        "status": status_ref(status),
+        "labels": list(labels),
+        "assignee": {"displayName": assignee} if assignee else None,
+        "created": jira_time(at(created)),
+        "updated": jira_time(at(updated or last_event)),
+        "parent": (
+            {"key": epic, "fields": {"issuetype": {"name": "Epic"}, "summary": f"Epic {epic}"}}
+            if epic
+            else None
+        ),
+    }
+    return FakeIssue(
+        id=issue_id,
+        key=key,
+        json={"id": issue_id, "key": key, "fields": fields},
+        histories=histories,
+    )
+
+
+def _item(fieldname: str, src: str | None, dst: str | None) -> dict:
+    if fieldname == "status":
+        return {
+            "field": "status",
+            "fieldtype": "jira",
+            "fieldId": "status",
+            "from": STATUSES[src][0],
+            "fromString": src,
+            "to": STATUSES[dst][0],
+            "toString": dst,
+        }
+    return {
+        "field": fieldname,
+        "fieldtype": "jira",
+        "fieldId": fieldname,
+        "from": None,
+        "fromString": src,
+        "to": None,
+        "toString": dst,
+    }
+
+
+def search_page(issues: list[FakeIssue], next_token: str | None = None) -> dict:
+    page: dict = {"issues": [i.json for i in issues]}
+    if next_token:
+        page["nextPageToken"] = next_token
+    else:
+        page["isLast"] = True
+    return page
+
+
+def bulk_page(histories_by_id: dict[str, list[dict]], next_token: str | None = None) -> dict:
+    """Bulk fetch reports `created` as epoch milliseconds."""
+    page: dict = {
+        "issueChangeLogs": [
+            {
+                "issueId": issue_id,
+                "changeHistories": [
+                    {**h, "created": epoch_ms(datetime.fromisoformat(h["created"]))}
+                    for h in histories
+                ],
+            }
+            for issue_id, histories in histories_by_id.items()
+        ]
+    }
+    if next_token:
+        page["nextPageToken"] = next_token
+    return page
+
+
+def per_issue_page(histories: list[dict], start_at: int, total: int) -> dict:
+    return {
+        "startAt": start_at,
+        "maxResults": len(histories),
+        "total": total,
+        "isLast": start_at + len(histories) >= total,
+        "values": histories,
+    }
