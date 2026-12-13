@@ -143,7 +143,10 @@ def _metric_command(metric: Metric):
 
 
 METRICS: dict[str, tuple[Metric, str]] = {
-    "cycle": (cycle.run, "Cycle and lead time percentiles, wait vs active time, flow efficiency."),
+    "cycle": (
+        cycle.run,
+        "n, mean, p50, p85 and p95 of cycle, lead, wait and active time and flow efficiency.",
+    ),
     "throughput": (throughput.run, "Resolved issues per ISO week, with variation statistics."),
     "aging": (aging.run, "Open active issues ranked by age against the cycle time p50/p85."),
     "rework": (rework.run, "Share of issues with reopens or back-transitions."),

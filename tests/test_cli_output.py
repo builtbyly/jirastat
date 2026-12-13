@@ -198,16 +198,6 @@ def test_help_command_shows_the_overview_each_command_and_the_topics(cli):
 ALL_TIME = ("--since", "2020-01-01")
 
 
-def test_single_row_tables_print_one_labeled_metric_per_line(cli, golden_env):
-    out = cli("cycle", *ALL_TIME).stdout
-
-    assert "…" not in out
-    lines = {line.split("│")[1].strip(): line for line in out.splitlines() if line.count("│") == 3}
-    assert "cycle p85" in lines and "flow efficiency p50" in lines
-    assert lines["cycle p85"].split("│")[2].strip().endswith("d")
-    assert lines["flow efficiency p50"].split("│")[2].strip().endswith("%")
-
-
 def test_tables_name_the_window(cli, golden_env):
     out = cli("cycle", *ALL_TIME).stdout
 

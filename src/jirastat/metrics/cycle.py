@@ -13,10 +13,18 @@ from jirastat.metrics import (
 from jirastat.store import Store
 
 INCLUDED = "cycle_time IS NOT NULL"
+STATISTICS = (
+    ("cycle", "cycle_time", "days"),
+    ("lead", "lead_time", "days"),
+    ("wait", "wait_time", "days"),
+    ("active", "active_time", "days"),
+    ("flow_efficiency", "flow_efficiency * 100", "%"),
+)
 
 
 def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock: Clock) -> Result:
-    """Cycle and lead time percentiles, mean wait and active time, median flow efficiency."""
+    """n, mean, p50, p85 and p95 of cycle, lead, wait and active time and flow efficiency,
+    one row per statistic, over the resolved issues that entered an active stage."""
     now = clock()
     window = last_days(window, now)
     selection = select(
@@ -27,25 +35,27 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
         date_field=window.by,
         where="resolved IS NOT NULL",
     )
+    samples = " UNION ALL ".join(
+        f"SELECT group_key, {rank} AS rank, '{metric}' AS metric, {value} AS value, "
+        f"'{unit}' AS unit FROM selected WHERE {INCLUDED}"
+        for rank, (metric, value, unit) in enumerate(STATISTICS)
+    )
     rows = selection.rows(
         store,
         f"""
+        , samples AS ({samples})
         SELECT
             {group_column(group_by)}
-            count(*) AS count,
-            quantile_cont(cycle_time, 0.5) AS cycle_p50,
-            quantile_cont(cycle_time, 0.85) AS cycle_p85,
-            quantile_cont(cycle_time, 0.95) AS cycle_p95,
-            quantile_cont(lead_time, 0.5) AS lead_p50,
-            quantile_cont(lead_time, 0.85) AS lead_p85,
-            quantile_cont(lead_time, 0.95) AS lead_p95,
-            avg(wait_time) AS wait_mean,
-            avg(active_time) AS active_mean,
-            quantile_cont(flow_efficiency, 0.5) AS flow_efficiency_p50
-        FROM selected
-        WHERE {INCLUDED}
-        GROUP BY group_key
-        ORDER BY group_key
+            metric,
+            count(value) AS n,
+            avg(value) AS mean,
+            quantile_cont(value, 0.5) AS p50,
+            quantile_cont(value, 0.85) AS p85,
+            quantile_cont(value, 0.95) AS p95,
+            unit
+        FROM samples
+        GROUP BY group_key, rank, metric, unit
+        ORDER BY group_key, rank
         """,
     )
     excluded = count_issues(store, selection, f"NOT ({INCLUDED})")

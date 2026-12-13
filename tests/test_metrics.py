@@ -40,30 +40,66 @@ def approx_row(row):
 
 # cycle ------------------------------------------------------------------------------------
 # Resolved in the default window [2025-01-01, 2025-04-01): ABC-1..5. ABC-1 never went
-# through an active status, which leaves cycle times 5, 9, 8, 10 and lead times 10, 11, 9, 12.
+# through an active status, which leaves ABC-2, ABC-3, ABC-4 and ABC-5 with
+#   cycle 5, 9, 8, 10            mean 32 / 4 = 8      sorted 5, 8, 9, 10
+#   lead 10, 11, 9, 12           mean 42 / 4 = 10.5   sorted 9, 10, 11, 12
+#   wait 5, 7, 3, 4              mean 19 / 4 = 4.75   sorted 3, 4, 5, 7
+#   active 5, 4, 6, 8            mean 23 / 4 = 5.75   sorted 4, 5, 6, 8
+#   flow efficiency 5/10, 4/11, 6/9, 8/12, in percent 50, 400/11, 200/3, 200/3
+# With four sorted values, p50 sits halfway between the 2nd and 3rd, p85 at 0.55 and p95 at
+# 0.85 of the way from the 3rd to the 4th.
+
+CYCLE_METRICS = ["cycle", "lead", "wait", "active", "flow_efficiency"]
 
 
-def test_cycle_percentiles_over_the_default_90_day_window(run):
+def stats(row):
+    return (row["n"], row["mean"], row["p50"], row["p85"], row["p95"])
+
+
+def by_metric(rows):
+    return {r["metric"]: r for r in rows}
+
+
+def test_cycle_statistics_over_the_default_90_day_window(run):
     result = run(cycle.run)
 
-    assert result.rows == [
-        approx_row(
-            {
-                "count": 4,
-                "cycle_p50": 8.5,
-                "cycle_p85": 9.55,
-                "cycle_p95": 9.85,
-                "lead_p50": 10.5,
-                "lead_p85": 11.55,
-                "lead_p95": 11.85,
-                "wait_mean": 4.75,
-                "active_mean": 5.75,
-                "flow_efficiency_p50": (0.5 + 6 / 9) / 2,
-            }
-        )
-    ]
+    assert [r["metric"] for r in result.rows] == CYCLE_METRICS
+    assert {r["metric"]: stats(r) for r in result.rows} == {
+        "cycle": (4, 8, 8.5, pytest.approx(9.55), pytest.approx(9.85)),
+        "lead": (4, 10.5, 10.5, pytest.approx(11.55), pytest.approx(11.85)),
+        "wait": (4, 4.75, 4.5, pytest.approx(6.1), pytest.approx(6.7)),
+        "active": (4, 5.75, 5.5, pytest.approx(7.1), pytest.approx(7.7)),
+        "flow_efficiency": (
+            4,
+            pytest.approx((50 + 400 / 11 + 200 / 3 + 200 / 3) / 4),
+            pytest.approx((50 + 200 / 3) / 2),
+            pytest.approx(200 / 3),
+            pytest.approx(200 / 3),
+        ),
+    }
+    assert {r["metric"]: r["unit"] for r in result.rows} == {
+        "cycle": "days",
+        "lead": "days",
+        "wait": "days",
+        "active": "days",
+        "flow_efficiency": "%",
+    }
     assert result.meta["window"] == {"since": at("2025-01-01"), "until": GOLDEN_NOW}
     assert result.meta["by"] == "resolved"
+
+
+def test_cycle_columns_put_the_group_first_and_the_unit_last(run):
+    assert list(run(cycle.run).rows[0]) == ["metric", "n", "mean", "p50", "p85", "p95", "unit"]
+    assert list(run(cycle.run, group_by="type").rows[0]) == [
+        "type",
+        "metric",
+        "n",
+        "mean",
+        "p50",
+        "p85",
+        "p95",
+        "unit",
+    ]
 
 
 def test_cycle_reports_issues_left_out_for_never_being_active(run):
@@ -75,28 +111,40 @@ def test_cycle_reports_issues_left_out_for_never_being_active(run):
 
 
 def test_cycle_window_reaches_back_with_since(run):
-    result = run(cycle.run, since="2024-01-01")
+    # ABC-8 joins with cycle 10: sorted 5, 8, 9, 10, 10.
+    cycle_row = by_metric(run(cycle.run, since="2024-01-01").rows)["cycle"]
 
-    assert result.rows[0]["count"] == 5
-    assert result.rows[0]["cycle_p50"] == 9
+    assert (cycle_row["n"], cycle_row["p50"]) == (5, 9)
 
 
 def test_cycle_by_created_moves_the_window_to_creation(run):
-    by_resolved = run(cycle.run, since="2025-01-15")
+    # Created since 01-15 and resolved: ABC-1 (left out), ABC-3, ABC-4, ABC-5.
+    by_resolved = by_metric(run(cycle.run, since="2025-01-15").rows)
     by_created = run(cycle.run, since="2025-01-15", by="created")
 
-    assert by_resolved.rows[0]["count"] == 4
-    assert by_created.rows[0]["count"] == 3
-    assert by_created.rows[0]["cycle_p50"] == 9
+    assert by_resolved["cycle"]["n"] == 4
+    assert stats(by_metric(by_created.rows)["cycle"]) == (
+        3,
+        9,
+        9,
+        pytest.approx(9.7),
+        pytest.approx(9.9),
+    )
     assert by_created.meta["by"] == "created"
 
 
 def test_cycle_group_by_type(run):
+    # Bug: ABC-3. Story: ABC-2, ABC-4, ABC-5 with cycle 5, 8, 10. Task: ABC-1, left out.
     result = run(cycle.run, group_by="type")
 
-    assert [(r["type"], r["count"]) for r in result.rows] == [("Bug", 1), ("Story", 3)]
-    story = result.rows[1]
-    assert (story["cycle_p50"], story["cycle_p85"], story["cycle_p95"]) == (
+    assert [(r["type"], r["metric"]) for r in result.rows] == [
+        *(("Bug", metric) for metric in CYCLE_METRICS),
+        *(("Story", metric) for metric in CYCLE_METRICS),
+    ]
+    story = by_metric(r for r in result.rows if r["type"] == "Story")
+    assert stats(story["cycle"]) == (
+        3,
+        pytest.approx(23 / 3),
         8,
         pytest.approx(9.4),
         pytest.approx(9.8),
@@ -107,9 +155,10 @@ def test_cycle_group_by_type(run):
 
 
 def test_cycle_group_by_label_counts_multi_label_issues_in_each_group(run):
+    # backend: ABC-2, ABC-3, ABC-5 with cycle 5, 9, 10. frontend: ABC-4, ABC-5 with 8, 10.
     result = run(cycle.run, group_by="label")
 
-    assert [(r["label"], r["count"], r["cycle_p50"]) for r in result.rows] == [
+    assert [(r["label"], r["n"], r["p50"]) for r in result.rows if r["metric"] == "cycle"] == [
         ("backend", 3, 9),
         ("frontend", 2, 9),
     ]
@@ -119,7 +168,7 @@ def test_cycle_group_by_label_counts_multi_label_issues_in_each_group(run):
 def test_cycle_honors_filters(run):
     result = run(cycle.run, types=["Story"], where="flow_efficiency > 0.6")
 
-    assert result.rows[0]["count"] == 2
+    assert by_metric(result.rows)["cycle"]["n"] == 2
     assert result.meta["filter"] == "type = Story and flow_efficiency > 0.6"
 
 
@@ -132,7 +181,7 @@ def test_cycle_command_json(cli, golden_env):
         "since": "2025-01-01T00:00:00+00:00",
         "until": "2025-04-01T00:00:00+00:00",
     }
-    assert payload["data"][0]["cycle_p85"] == pytest.approx(9.55)
+    assert by_metric(payload["data"])["cycle"]["p85"] == pytest.approx(9.55)
 
 
 # issues -----------------------------------------------------------------------------------
