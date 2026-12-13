@@ -2,7 +2,7 @@
 
 `jirastat` syncs the issues of a Jira Cloud project, with their full changelogs, into a local DuckDB file. It then computes flow metrics from that file without touching the network: cycle time, lead time, wait and active time, flow efficiency, throughput, aging work in progress, rework and time in status. Use it to find bottlenecks and to give estimates a factual basis.
 
-Every command prints a table by default, and `--json` or `--csv` on request. A script or a web UI can read the JSON output or query the DuckDB file directly.
+Every command prints a table by default, and JSON or CSV with `--format json` or `--format csv`. A script or a web UI can read the JSON output or query the DuckDB file directly.
 
 ## Requirements
 
@@ -76,7 +76,17 @@ jirastat sync
 
 The first sync fetches every issue that matches the JQL, with all fields, plus every changelog entry. Later syncs are incremental: they fetch issues updated since the previous sync started, minus a five-minute overlap. A changed JQL or `--full` empties the store and fetches everything again.
 
-Each incremental sync also runs a cheap search for the IDs that match the JQL now. Stored issues that no longer match are deleted, and the output reports how many (`removed 3 issues no longer in scope`).
+Each incremental sync also runs a cheap search for the IDs that match the JQL now. Stored issues that no longer match are deleted.
+
+While it fetches, `sync` draws a progress bar on stderr: the phase (`issues`, `changelogs`, `in scope`), the items done, the average rate after 2 seconds, the elapsed time, and the time left once there is an estimate. The bar disappears when the phase ends and is not drawn when stderr is not a terminal. When the sync finishes, it prints one line:
+
+```text
+full sync: 196 issues, 2714 changelog entries (12s)
+incremental sync: 3 updated, 196 stored, 1 removed (2s)
+up to date, 196 stored (1s)
+```
+
+Durations of a minute or more read `1m 12s`. `sync --json` prints the counts instead: one data row with `mode`, `fetched`, `changelogs`, `removed` and `total`.
 
 Changelogs come from the bulk endpoint (`/rest/api/3/changelog/bulkfetch`, 1000 issues per call). If that endpoint fails on your site, use the per-issue endpoint, which makes one call per issue:
 
@@ -112,16 +122,32 @@ Every metric command takes the same filter, window and grouping options. Run `ji
 
 ### cycle
 
-Count, p50/p85/p95 of cycle and lead time, mean wait and active time, and median flow efficiency. Percentiles use linear interpolation (DuckDB `quantile_cont`).
+One row per metric: `cycle`, `lead`, `wait` and `active` time in days, and `flow_efficiency` in percent. Each row gives `n`, `mean`, `p50`, `p85`, `p95` and `unit`, after a group column when you pass `--group-by`. Every row covers the resolved issues that entered an active stage. Percentiles use linear interpolation (DuckDB `quantile_cont`).
 
 ```sh
 jirastat cycle
 jirastat cycle --type Story --group-by month
 ```
 
+```text
+Cycle time (calendar days, resolved 2025-01-01 → 2025-04-01)
+
+ metric            n   mean    p50    p85    p95   unit
+ ──────────────────────────────────────────────────────
+ cycle             4    8.0    8.5    9.6    9.8   days
+ lead              4   10.5   10.5   11.6   11.8   days
+ wait              4    4.8    4.5    6.1    6.7   days
+ active            4    5.8    5.5    7.1    7.7   days
+ flow_efficiency   4   54.9   58.3   66.7   66.7   %
+
+1 resolved issue left out of cycle time: never entered an active stage
+pXX: XX% of issues took at most this long · n: issues counted
+Terms explained: jirastat help stages · jirastat help metrics
+```
+
 ### throughput
 
-Resolved issues per ISO week across the window, empty weeks included, with the mean, standard deviation, minimum, maximum and coefficient of variation of the weekly counts. `--group-by month` counts per calendar month instead; any other grouping gives one series per group.
+Resolved issues per ISO week across the window (the `issues` column), empty weeks included, with the mean, standard deviation, minimum, maximum and coefficient of variation of the weekly counts. `--group-by month` counts per calendar month instead; any other grouping gives one series per group.
 
 ```sh
 jirastat throughput --since -180d
@@ -143,6 +169,29 @@ The share of issues with at least one reopen or back-transition, the totals, and
 jirastat rework --group-by type
 ```
 
+```text
+Reworked issues (resolved 2025-01-01 → 2025-04-01)
+
+ key     summary           type    status   reopens   back-transitions   rework
+ ──────────────────────────────────────────────────────────────────────────────
+ ABC-3   Summary of ABC…   Bug     Done           1                  0        1
+ ABC-4   Summary of ABC…   Story   Done           0                  1        1
+ ABC-5   Summary of ABC…   Story   Done           0                  1        1
+
+Rework totals
+
+ key                value
+ ────────────────────────
+ issues                 5
+ reworked               3
+ share%              60.0
+ reopens                1
+ back-transitions       2
+
+rework: reopens + back-transitions · share%: reworked / issues
+Terms explained: jirastat help stages · jirastat help metrics
+```
+
 ### status-time
 
 For each status: how many issues visited it, the median and p85 days per issue, and its share of the total time. Intervals end at `resolved`, or now for open issues.
@@ -156,7 +205,7 @@ jirastat status-time --filter clean
 The issues behind any number, with every derived field. Pass the same options as the metric to see its issues.
 
 ```sh
-jirastat issues --where "cycle_time > 2w" --csv > slow.csv
+jirastat issues --where "cycle_time > 2w" --format csv > slow.csv
 ```
 
 ### fields
@@ -201,11 +250,24 @@ Named filters may not mention `assignee`; pass `--assignee` on the command line 
 
 | Option | Output |
 |---|---|
-| (none) | A table, with notes printed below it |
-| `--json` | `{"meta": {...}, "data": [...]}` |
-| `--csv` | The data rows only; notes go to stderr |
+| `--format table` (the default) | A table, with notes and a legend printed below it |
+| `--format json`, or `--json` | `{"meta": {...}, "data": [...]}` |
+| `--format csv` | The data rows only; notes go to stderr |
+
+`--json` is short for `--format json`, so `--json --format csv` fails. Output stays a table when it goes to a pipe or a file. Ask for JSON or CSV explicitly.
 
 `meta` holds the profile, the filter expression as applied, the window, `--by`, the grouping, counts and notes. Commands with a secondary table, such as the throughput statistics, put it in `meta.summary`.
+
+Tables follow these rules:
+
+- A title line names what the table shows, the unit and the window, such as `Cycle time (calendar days, resolved 2026-09-14 → 2026-12-13)`. Cells hold plain numbers with one decimal place, and `-` marks a missing value.
+- Headers are short in the table, such as `cycle`, `flow eff%` and `share%`. JSON and CSV use the field names, such as `cycle_time`, `flow_efficiency` and `share`. Ratio columns show percent in the table and keep the stored fraction in JSON and CSV.
+- Tables fit the terminal width. Keys, statuses, types, stages and numbers keep their full width. Only the `summary` column shrinks, and it ends in `…` when cut. When that is not enough, low-priority columns are left out, and a note says how many: `7 more columns in a wider terminal or with --format csv`. `issues` keeps `key`, `summary`, `status`, `cycle` and `age`, and leaves out the others in this order: `back-transitions`, `reopens`, `created`, `flow eff%`, `wait`, `active`, `stage`, `resolved`, `type`, `lead`.
+- A single-row summary, such as the throughput statistics or the rework totals, prints as a key/value table.
+- Below each table come the notes, a one-line legend for its abbreviations, and a pointer to `jirastat help stages` and `jirastat help metrics`.
+- Colors are rich's defaults. They are off when the output is not a terminal or when `NO_COLOR` is set.
+
+Errors and warnings go to stderr as `error: …` or `warning: …`, and name the command that fixes them when there is one.
 
 ## Querying the Store Directly
 
