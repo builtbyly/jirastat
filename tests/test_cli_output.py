@@ -169,3 +169,19 @@ def test_commands_rederive_when_stage_overrides_change(cli, golden_env):
 
     assert [r["key"] for r in before["data"]] == ["ABC-4", "ABC-5"]
     assert [r["key"] for r in after["data"]] == ["ABC-4"]
+
+
+def test_help_command_shows_the_overview_each_command_and_the_topics(cli):
+    overview = cli("help")
+    assert overview.exit_code == 0
+    assert "status-time" in overview.stdout and "jirastat help stages" in overview.stdout
+
+    cycle = cli("help", "cycle")
+    assert cycle.exit_code == 0 and "--group-by" in cycle.stdout
+
+    assert "queue" in cli("help", "stages").stdout
+    assert "flow_efficiency" in cli("help", "metrics").stdout
+
+    unknown = cli("help", "nope")
+    assert unknown.exit_code == 1
+    assert "jirastat help" in unknown.stderr

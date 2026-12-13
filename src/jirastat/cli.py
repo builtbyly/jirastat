@@ -23,6 +23,7 @@ from jirastat.metrics import (
 )
 from jirastat.store import Store
 from jirastat.sync import run_sync
+from jirastat.topics import TOPICS
 
 DISCOVERED_FIELDS = {"team": "Team", "epic_link": "Epic Link"}
 
@@ -30,6 +31,7 @@ app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
     help="Sync a Jira Cloud project into DuckDB and compute flow metrics offline.",
+    epilog="Explain the terms: jirastat help stages · jirastat help metrics",
 )
 
 ProfileOpt = Annotated[
@@ -298,3 +300,29 @@ def fields(json_: JsonOpt = False, csv_: CsvOpt = False) -> None:
         ]
         notes = ["durations are days (12h, 3d, 2w); dates are YYYY-MM-DD or relative (-30d)"]
         output.render(Result(rows, {"notes": notes}), _format(json_, csv_))
+
+
+@app.command("help")
+def help_command(
+    ctx: typer.Context,
+    name: Annotated[
+        str | None, typer.Argument(help="A command such as cycle, or a topic: stages, metrics.")
+    ] = None,
+) -> None:
+    """Show help for jirastat, for one command, or explain a topic (stages, metrics)."""
+    root = ctx.parent
+    if name is None:
+        typer.echo(root.get_help())
+        raise typer.Exit()
+    if name in TOPICS:
+        typer.echo(TOPICS[name])
+        raise typer.Exit()
+    target = root.command.get_command(root, name)
+    if target is None:
+        topics = ", ".join(TOPICS)
+        typer.echo(
+            f"error: no command or topic {name!r}; topics: {topics}; commands: jirastat help",
+            err=True,
+        )
+        raise typer.Exit(1)
+    target.make_context(name, ["--help"], parent=root)
