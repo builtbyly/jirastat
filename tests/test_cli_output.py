@@ -30,11 +30,24 @@ def json_output(result):
 
 
 @pytest.mark.parametrize("command", ALL_COMMANDS)
-def test_every_command_accepts_json_and_csv(cli, command):
+def test_every_command_takes_format_and_the_json_short_form(cli, command):
     result = cli(command, "--help")
 
+    assert "--format" in result.stdout
     assert "--json" in result.stdout
-    assert "--csv" in result.stdout
+    assert "--csv" not in result.stdout
+
+
+@pytest.mark.parametrize("command", [*METRIC_COMMANDS, "fields"])
+def test_json_flag_matches_format_json(cli, golden_env, command):
+    assert json_output(cli(command, "--json")) == json_output(cli(command, "--format", "json"))
+
+
+def test_json_flag_refuses_a_conflicting_format(cli, golden_env):
+    result = cli("issues", "--json", "--format", "csv")
+
+    assert result.exit_code == 1
+    assert "error: --json and --format csv disagree; pick one" in result.stderr
 
 
 @pytest.mark.parametrize("command", METRIC_COMMANDS)
@@ -84,7 +97,7 @@ def test_json_has_meta_and_data(cli, golden_env):
 
 
 def test_csv_prints_rows_only_with_notes_on_stderr(cli, golden_env):
-    result = cli("issues", "--csv", "--group-by", "label")
+    result = cli("issues", "--format", "csv", "--group-by", "label")
 
     assert result.exit_code == 0, result.output
     rows = list(csv.DictReader(io.StringIO(result.stdout)))
@@ -92,12 +105,6 @@ def test_csv_prints_rows_only_with_notes_on_stderr(cli, golden_env):
     assert {r["key"] for r in rows if r["label"] == "frontend"} == {"ABC-4", "ABC-5", "ABC-6"}
     assert "more than one label group" in result.stderr
     assert "more than one label group" not in result.stdout
-
-
-def test_json_and_csv_are_exclusive(cli, golden_env):
-    result = cli("issues", "--json", "--csv")
-
-    assert result.exit_code != 0
 
 
 def test_no_grouping_by_default(cli, golden_env):

@@ -40,8 +40,11 @@ ProfileOpt = Annotated[
         "--profile", help="Profile to use. Default: $JIRASTAT_PROFILE, then default_profile."
     ),
 ]
-JsonOpt = Annotated[bool, typer.Option("--json", help="Print {meta, data} as JSON.")]
-CsvOpt = Annotated[bool, typer.Option("--csv", help="Print data rows as CSV; notes go to stderr.")]
+FormatOpt = Annotated[
+    output.OutputFormat,
+    typer.Option("--format", help="table, json ({meta, data}) or csv (rows; notes on stderr)."),
+]
+JsonOpt = Annotated[bool, typer.Option("--json", help="Same as --format json.")]
 TypeOpt = Annotated[list[str] | None, typer.Option("--type", help="Issue type. Repeatable.")]
 LabelOpt = Annotated[list[str] | None, typer.Option("--label", help="Require a label. Repeatable.")]
 ExcludeLabelOpt = Annotated[
@@ -82,10 +85,10 @@ def _reported_errors() -> Iterator[None]:
         raise typer.Exit(1) from e
 
 
-def _format(json_: bool, csv_: bool) -> str:
-    if json_ and csv_:
-        raise JirastatError("choose one of --json and --csv")
-    return "json" if json_ else "csv" if csv_ else "table"
+def _output_format(fmt: output.OutputFormat, as_json: bool) -> output.OutputFormat:
+    if as_json and fmt not in (output.OutputFormat.TABLE, output.OutputFormat.JSON):
+        raise JirastatError(f"--json and --format {fmt.value} disagree; pick one")
+    return output.OutputFormat.JSON if as_json else fmt
 
 
 @contextmanager
@@ -101,8 +104,8 @@ def _open_store(profile: Profile) -> Iterator[Store]:
 def _metric_command(metric: Metric):
     def command(
         profile: ProfileOpt = None,
-        json_: JsonOpt = False,
-        csv_: CsvOpt = False,
+        fmt: FormatOpt = output.OutputFormat.TABLE,
+        as_json: JsonOpt = False,
         type_: TypeOpt = None,
         label: LabelOpt = None,
         exclude_label: ExcludeLabelOpt = None,
@@ -116,7 +119,7 @@ def _metric_command(metric: Metric):
         group_by: GroupByOpt = None,
     ) -> None:
         with _reported_errors():
-            fmt = _format(json_, csv_)
+            fmt = _output_format(fmt, as_json)
             prof = config.load_profile(profile)
             now = clock.now()
             expr = build_filter(
@@ -165,12 +168,12 @@ def init(
         bool | None,
         typer.Option("--save-token/--no-save-token", help="Save the API token to the keyring."),
     ] = None,
-    json_: JsonOpt = False,
-    csv_: CsvOpt = False,
+    fmt: FormatOpt = output.OutputFormat.TABLE,
+    as_json: JsonOpt = False,
 ) -> None:
     """Create a profile: validate credentials, discover fields and statuses."""
     with _reported_errors():
-        fmt = _format(json_, csv_)
+        fmt = _output_format(fmt, as_json)
         site = _normalize_site(site or typer.prompt("Jira site", err=True))
         email = email or typer.prompt("Email", err=True)
         token = os.environ.get(auth.ENV_VAR) or typer.prompt("API token", hide_input=True, err=True)
@@ -250,12 +253,12 @@ def sync(
         str | None,
         typer.Option("--changelog-source", help="bulk or per-issue. Default: the profile's."),
     ] = None,
-    json_: JsonOpt = False,
-    csv_: CsvOpt = False,
+    fmt: FormatOpt = output.OutputFormat.TABLE,
+    as_json: JsonOpt = False,
 ) -> None:
     """Fetch issues and changelogs into the local store."""
     with _reported_errors():
-        fmt = _format(json_, csv_)
+        fmt = _output_format(fmt, as_json)
         if changelog_source is not None and changelog_source not in CHANGELOG_SOURCES:
             raise JirastatError(f"--changelog-source must be one of {', '.join(CHANGELOG_SOURCES)}")
         prof = config.load_profile(profile)
@@ -291,15 +294,16 @@ for _name, (_metric, _help) in METRICS.items():
 
 
 @app.command()
-def fields(json_: JsonOpt = False, csv_: CsvOpt = False) -> None:
+def fields(fmt: FormatOpt = output.OutputFormat.TABLE, as_json: JsonOpt = False) -> None:
     """The fields available to --where."""
     with _reported_errors():
+        fmt = _output_format(fmt, as_json)
         rows = [
             {"name": f.name, "kind": f.kind, "type": f.type, "description": f.description}
             for f in FIELDS.values()
         ]
         notes = ["durations are days (12h, 3d, 2w); dates are YYYY-MM-DD or relative (-30d)"]
-        output.render(Result(rows, {"notes": notes}), _format(json_, csv_))
+        output.render(Result(rows, {"notes": notes}), fmt)
 
 
 @app.command("help")

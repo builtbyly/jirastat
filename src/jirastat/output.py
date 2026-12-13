@@ -2,6 +2,7 @@ import csv
 import json
 import sys
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 
 from rich.console import Console
@@ -10,14 +11,18 @@ from rich.text import Text
 
 from jirastat.metrics import Result
 
-FORMATS = ("table", "json", "csv")
+
+class OutputFormat(StrEnum):
+    TABLE = "table"
+    JSON = "json"
+    CSV = "csv"
 
 
-def render(result: Result, fmt: str = "table") -> None:
-    if fmt == "json":
+def render(result: Result, fmt: OutputFormat = OutputFormat.TABLE) -> None:
+    if fmt is OutputFormat.JSON:
         payload = {"meta": result.meta, "data": result.rows}
         sys.stdout.write(json.dumps(payload, default=_json_default, indent=2) + "\n")
-    elif fmt == "csv":
+    elif fmt is OutputFormat.CSV:
         _csv(result)
     else:
         _table(result)
