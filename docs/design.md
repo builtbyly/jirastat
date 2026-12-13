@@ -207,4 +207,17 @@ clean = "not labels has security-auto and created >= -365d"
 
 | #   | Task | Type (change/gap) | Description | Date |
 | --- | ---- | ----------------- | ----------- | ---- |
-|     |      |                   |             |      |
+| 1 | 8 | change | Testing the output contract and shared options needs a command that reads a store, so the `issues` metric landed in task 8. Task 10 added its golden tests. | 2026-12-13 |
+| 2 | 7, 10 | gap | Windows are `since <= date < until`. `--until` defaults to now; a windowed metric given only `--until` covers the 90 days before it. | 2026-12-13 |
+| 3 | 10 | gap | `issues` applies a window on `resolved` unless `--by` says otherwise, so `issues --since X` lists the issues behind `cycle --since X`. | 2026-12-13 |
+| 4 | 10 | gap | `cycle` computes its count and every statistic over the issues with a cycle time. A group whose issues were all excluded has no row; `meta.excluded_from_cycle` still counts them. | 2026-12-13 |
+| 5 | 7 | gap | Matches on `type`, `status`, `assignee` and `epic` ignore case; `labels has` is exact. `!=` uses `IS DISTINCT FROM`, so it keeps issues with an empty value, and `not` treats an unknown comparison as false. | 2026-12-13 |
+| 6 | 7 | gap | A named filter that mentions `assignee` fails with an error that points to `--assignee`, which is how `assignee is never stored in named filters` is enforced. | 2026-12-13 |
+| 7 | 11 | gap | `throughput --group-by week` or `month` picks the bucket (ISO week by default, calendar month on request); any other grouping gives one zero-filled series per group. | 2026-12-13 |
+| 8 | 11 | change | The throughput statistics (sample standard deviation; `cv` empty when the mean is 0), the rework totals and the aging reference go in `meta.summary` or `meta.reference`. The table view prints `meta.summary` as a second table; CSV omits it. | 2026-12-13 |
+| 9 | 11 | gap | `aging` compares against one reference (p50/p85 over the filtered set), whatever the grouping. Its week/month grouping uses `created` unless `--by` is given. `--since/--until` are ignored with a note. | 2026-12-13 |
+| 10 | 12 | gap | `status-time` drops intervals that start at or after the clip point, so the done status a resolved issue sits in does not count as a zero-day visit. | 2026-12-13 |
+| 11 | 12 | gap | `rework` ranks only issues with at least one reopen or back-transition; the share and totals cover every selected issue. | 2026-12-13 |
+| 12 | 8, 10 | gap | `week` and `month` buckets use UTC, like every stored timestamp. | 2026-12-13 |
+| 13 | 9 | change | `init` also takes `--site`, `--email`, `--jql` and `--save-token/--no-save-token`, reads the token from `JIRASTAT_API_TOKEN` when set, and prompts on stderr. Re-running it keeps the profile's stages, filters and `changelog_source`. `init`, `sync` and `fields` print through the output contract, so they accept `--json` and `--csv`. | 2026-12-13 |
+| 14 | 5 | gap | A full resync reports `removed` as the previously stored issues that the new fetch did not return. | 2026-12-13 |
