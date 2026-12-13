@@ -208,17 +208,18 @@ def init(
                 filters=existing.filters if existing else {},
             )
         )
+        token_note = f"API token not saved; set {auth.ENV_VAR} before `jirastat sync`"
         if save_token:
-            auth.save_token(email, token)
+            try:
+                auth.save_token(email, token)
+                token_note = "API token saved to the keyring"
+            except auth.AuthError as e:
+                token_note = str(e)
 
         notes = [f"profile {profile!r} written to {config.config_path()}"]
         if made_default:
             notes.append(f"{profile!r} is the default profile")
-        notes.append(
-            "API token saved to the keyring"
-            if save_token
-            else f"API token not saved; set {auth.ENV_VAR} before `jirastat sync`"
-        )
+        notes.append(token_note)
         notes.append("edit [profiles.<name>.stages] in the config to override a status's stage")
         rows = [
             {

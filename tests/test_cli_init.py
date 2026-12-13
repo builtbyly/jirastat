@@ -2,6 +2,7 @@ import json
 
 import pytest
 import respx
+from keyring.errors import KeyringError
 
 from jirastat import config
 from jirastat.filters.fields import FIELDS
@@ -78,6 +79,20 @@ def test_init_can_skip_the_keyring(cli, jira, memory_keyring):
 
     assert result.exit_code == 0, result.output
     assert memory_keyring.passwords == {}
+    assert "JIRASTAT_API_TOKEN" in result.stdout
+
+
+def test_init_keeps_the_profile_when_the_keyring_refuses_the_token(cli, jira, memory_keyring):
+    def refuse(service, username, password):
+        raise KeyringError("Can't store password on keychain")
+
+    memory_keyring.set_password = refuse
+
+    result = cli("init", "--profile", "team", input=ANSWERS)
+
+    assert result.exit_code == 0, result.output
+    assert config.load_profile().jql == "project = ABC"
+    assert "could not save the token" in result.stdout
     assert "JIRASTAT_API_TOKEN" in result.stdout
 
 
