@@ -1,0 +1,231 @@
+"""Golden tests: every expected number is computed by hand from fixtures.golden_issues()."""
+
+import json
+from datetime import timedelta
+
+import pytest
+
+from jirastat.filters.compile import compile_filter
+from jirastat.filters.options import build_filter, build_window
+from jirastat.metrics import cycle, issues
+
+from fixtures import GOLDEN_NOW, at, build_store
+
+
+@pytest.fixture(scope="module")
+def store(tmp_path_factory):
+    s = build_store(tmp_path_factory.mktemp("metrics") / "team.duckdb")
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def run(store):
+    def run_metric(metric, *, since=None, until=None, by=None, group_by=None, **filters):
+        flt = compile_filter(build_filter(**filters), GOLDEN_NOW)
+        window = build_window(since, until, by, GOLDEN_NOW)
+        return metric(store, flt, window, group_by, lambda: GOLDEN_NOW)
+
+    return run_metric
+
+
+def keys(rows):
+    return [r["key"] for r in rows]
+
+
+def approx_row(row):
+    return {k: pytest.approx(v) if isinstance(v, float) else v for k, v in row.items()}
+
+
+# cycle ------------------------------------------------------------------------------------
+# Resolved in the default window [2025-01-01, 2025-04-01): ABC-1..5. ABC-1 never went
+# through an active status, which leaves cycle times 5, 9, 8, 10 and lead times 10, 11, 9, 12.
+
+
+def test_cycle_percentiles_over_the_default_90_day_window(run):
+    result = run(cycle.run)
+
+    assert result.rows == [
+        approx_row(
+            {
+                "count": 4,
+                "cycle_p50": 8.5,
+                "cycle_p85": 9.55,
+                "cycle_p95": 9.85,
+                "lead_p50": 10.5,
+                "lead_p85": 11.55,
+                "lead_p95": 11.85,
+                "wait_mean": 4.75,
+                "active_mean": 5.75,
+                "flow_efficiency_p50": (0.5 + 6 / 9) / 2,
+            }
+        )
+    ]
+    assert result.meta["window"] == {"since": at("2025-01-01"), "until": GOLDEN_NOW}
+    assert result.meta["by"] == "resolved"
+
+
+def test_cycle_reports_issues_left_out_for_never_being_active(run):
+    result = run(cycle.run)
+
+    assert result.meta["excluded_from_cycle"] == 1
+    assert result.meta["counts"] == {"issues": 4}
+    assert any("never entered an active stage" in note for note in result.meta["notes"])
+
+
+def test_cycle_window_reaches_back_with_since(run):
+    result = run(cycle.run, since="2024-01-01")
+
+    assert result.rows[0]["count"] == 5
+    assert result.rows[0]["cycle_p50"] == 9
+
+
+def test_cycle_by_created_moves_the_window_to_creation(run):
+    by_resolved = run(cycle.run, since="2025-01-15")
+    by_created = run(cycle.run, since="2025-01-15", by="created")
+
+    assert by_resolved.rows[0]["count"] == 4
+    assert by_created.rows[0]["count"] == 3
+    assert by_created.rows[0]["cycle_p50"] == 9
+    assert by_created.meta["by"] == "created"
+
+
+def test_cycle_group_by_type(run):
+    result = run(cycle.run, group_by="type")
+
+    assert [(r["type"], r["count"]) for r in result.rows] == [("Bug", 1), ("Story", 3)]
+    story = result.rows[1]
+    assert (story["cycle_p50"], story["cycle_p85"], story["cycle_p95"]) == (
+        8,
+        pytest.approx(9.4),
+        pytest.approx(9.8),
+    )
+    assert result.meta["notes"] == [
+        "1 resolved issue left out of cycle time: never entered an active stage"
+    ]
+
+
+def test_cycle_group_by_label_counts_multi_label_issues_in_each_group(run):
+    result = run(cycle.run, group_by="label")
+
+    assert [(r["label"], r["count"], r["cycle_p50"]) for r in result.rows] == [
+        ("backend", 3, 9),
+        ("frontend", 2, 9),
+    ]
+    assert "1 issue counts in more than one label group" in result.meta["notes"]
+
+
+def test_cycle_honors_filters(run):
+    result = run(cycle.run, types=["Story"], where="flow_efficiency > 0.6")
+
+    assert result.rows[0]["count"] == 2
+    assert result.meta["filter"] == "type = Story and flow_efficiency > 0.6"
+
+
+def test_cycle_command_json(cli, golden_env):
+    result = cli("cycle", "--json")
+
+    payload = json.loads(result.stdout)
+    assert payload["meta"]["excluded_from_cycle"] == 1
+    assert payload["meta"]["window"] == {
+        "since": "2025-01-01T00:00:00+00:00",
+        "until": "2025-04-01T00:00:00+00:00",
+    }
+    assert payload["data"][0]["cycle_p85"] == pytest.approx(9.55)
+
+
+# issues -----------------------------------------------------------------------------------
+
+
+def test_issues_without_a_window_lists_everything(run):
+    result = run(issues.run)
+
+    assert len(result.rows) == 10
+    assert result.meta["window"] is None
+    assert result.meta["counts"] == {"issues": 10}
+
+
+def test_issues_rows_carry_every_derived_field(run):
+    abc5 = next(r for r in run(issues.run).rows if r["key"] == "ABC-5")
+
+    assert abc5 == approx_row(
+        {
+            "key": "ABC-5",
+            "summary": "Summary of ABC-5",
+            "type": "Story",
+            "status": "Done",
+            "stage": "done",
+            "created": at("2025-03-03"),
+            "resolved": at("2025-03-15"),
+            "cycle_time": 10.0,
+            "lead_time": 12.0,
+            "wait_time": 4.0,
+            "active_time": 8.0,
+            "flow_efficiency": 8 / 12,
+            "age": None,
+            "reopens": 0,
+            "back_transitions": 1,
+        }
+    )
+
+
+def test_issues_window_applies_only_when_given(run):
+    resolved = run(issues.run, since="2025-01-01")
+    created = run(issues.run, since="2025-03-15", by="created")
+
+    assert sorted(keys(resolved.rows)) == ["ABC-1", "ABC-2", "ABC-3", "ABC-4", "ABC-5"]
+    assert keys(created.rows) == ["ABC-7", "ABC-9", "ABC-10"]
+    assert created.meta["window"] == {"since": at("2025-03-15"), "until": None}
+
+
+def test_issues_until_bounds_the_window(run):
+    result = run(issues.run, until="2025-02-01")
+
+    assert keys(result.rows) == ["ABC-8", "ABC-2"]
+
+
+def test_issues_show_age_for_open_active_issues(run):
+    ages = {r["key"]: r["age"] for r in run(issues.run).rows}
+
+    assert (ages["ABC-6"], ages["ABC-9"], ages["ABC-10"], ages["ABC-7"]) == (30, 9, 2, None)
+
+
+def test_issues_group_by_type(run):
+    result = run(issues.run, group_by="type", since="2025-01-01")
+
+    assert [(r["type"], r["key"]) for r in result.rows] == [
+        ("Bug", "ABC-3"),
+        ("Story", "ABC-2"),
+        ("Story", "ABC-4"),
+        ("Story", "ABC-5"),
+        ("Task", "ABC-1"),
+    ]
+
+
+def test_issues_group_by_week_uses_the_window_date_field(run):
+    result = run(issues.run, group_by="week", since="2025-03-01")
+
+    assert [(r["week"], r["key"]) for r in result.rows] == [
+        ("2025-W11", "ABC-4"),
+        ("2025-W11", "ABC-5"),
+    ]
+
+
+def test_issues_group_by_label_notes_multi_group_issues(run):
+    result = run(issues.run, group_by="label")
+
+    assert [r["key"] for r in result.rows if r["label"] == "(none)"] == [
+        "ABC-8",
+        "ABC-1",
+        "ABC-7",
+        "ABC-10",
+    ]
+    assert result.meta["notes"] == ["1 issue counts in more than one label group"]
+    assert result.meta["counts"] == {"issues": 10}
+
+
+def test_issues_relative_window_bounds_use_the_injected_clock(run):
+    result = run(issues.run, since="-14d", by="created")
+
+    assert result.meta["window"]["since"] == GOLDEN_NOW - timedelta(days=14)
+    assert keys(result.rows) == ["ABC-7", "ABC-9", "ABC-10"]
