@@ -36,3 +36,29 @@ def memory_keyring():
     keyring.set_keyring(backend)
     yield backend
     keyring.set_keyring(previous)
+
+
+@pytest.fixture
+def golden_env(monkeypatch):
+    """A `team` profile whose store holds the golden dataset, with the clock frozen."""
+    from jirastat import clock, config
+
+    from fixtures import GOLDEN_NOW, build_store, golden_profile
+
+    config.save_profile(golden_profile())
+    build_store(config.store_path("team")).close()
+    monkeypatch.setattr(clock, "now", lambda: GOLDEN_NOW)
+
+
+@pytest.fixture
+def cli():
+    from typer.testing import CliRunner
+
+    from jirastat.cli import app
+
+    runner = CliRunner()
+
+    def invoke(*args, env=None):
+        return runner.invoke(app, list(args), env=env)
+
+    return invoke

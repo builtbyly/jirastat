@@ -1,0 +1,171 @@
+import csv
+import io
+import json
+
+import pytest
+
+from jirastat import config
+from jirastat.filters.fields import FIELDS
+
+from fixtures import build_store, golden_issues, golden_profile
+
+ALL_COMMANDS = [
+    "init",
+    "sync",
+    "cycle",
+    "throughput",
+    "aging",
+    "rework",
+    "status-time",
+    "issues",
+    "fields",
+]
+METRIC_COMMANDS = ["cycle", "throughput", "aging", "rework", "status-time", "issues"]
+
+
+def json_output(result):
+    assert result.exit_code == 0, result.output
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("command", ALL_COMMANDS)
+def test_every_command_accepts_json_and_csv(cli, command):
+    result = cli(command, "--help")
+
+    assert "--json" in result.stdout
+    assert "--csv" in result.stdout
+
+
+@pytest.mark.parametrize("command", METRIC_COMMANDS)
+def test_metric_commands_share_the_filter_options(cli, command):
+    result = cli(command, "--help")
+
+    for option in [
+        "--profile",
+        "--type",
+        "--label",
+        "--exclude-label",
+        "--epic",
+        "--assignee",
+        "--since",
+        "--until",
+        "--by",
+        "--where",
+        "--filter",
+        "--group-by",
+    ]:
+        assert option in result.stdout
+
+
+def test_table_is_the_default(cli, golden_env):
+    result = cli("issues", "--type", "Bug")
+
+    assert result.exit_code == 0, result.output
+    assert "ABC-3" in result.stdout
+    assert "ABC-6" in result.stdout
+    assert "cycle_time" in result.stdout
+    assert "ABC-2" not in result.stdout
+
+
+def test_json_has_meta_and_data(cli, golden_env):
+    payload = json_output(cli("issues", "--json", "--type", "Bug"))
+
+    assert set(payload) == {"meta", "data"}
+    meta = payload["meta"]
+    assert meta["profile"] == "team"
+    assert meta["filter"] == "type = Bug"
+    assert meta["group_by"] is None
+    assert meta["counts"]["issues"] == 2
+    assert {"window", "by", "notes"} <= set(meta)
+    abc3 = next(row for row in payload["data"] if row["key"] == "ABC-3")
+    assert abc3["resolved"] == "2025-02-12T00:00:00+00:00"
+    assert abc3["cycle_time"] == 9
+
+
+def test_csv_prints_rows_only_with_notes_on_stderr(cli, golden_env):
+    result = cli("issues", "--csv", "--group-by", "label")
+
+    assert result.exit_code == 0, result.output
+    rows = list(csv.DictReader(io.StringIO(result.stdout)))
+    assert rows[0]["label"]
+    assert {r["key"] for r in rows if r["label"] == "frontend"} == {"ABC-4", "ABC-5", "ABC-6"}
+    assert "more than one label group" in result.stderr
+    assert "more than one label group" not in result.stdout
+
+
+def test_json_and_csv_are_exclusive(cli, golden_env):
+    result = cli("issues", "--json", "--csv")
+
+    assert result.exit_code != 0
+
+
+def test_no_grouping_by_default(cli, golden_env):
+    payload = json_output(cli("issues", "--json"))
+
+    assert payload["meta"]["group_by"] is None
+    assert "assignee" not in payload["data"][0]
+    assert "type" in payload["data"][0]
+    assert all(set(row) == set(payload["data"][0]) for row in payload["data"])
+
+
+@pytest.mark.parametrize("group_by", ["type", "epic", "label", "assignee", "week", "month"])
+def test_group_by_adds_one_level(cli, golden_env, group_by):
+    payload = json_output(cli("issues", "--json", "--group-by", group_by))
+
+    assert payload["meta"]["group_by"] == group_by
+    assert all(group_by in row for row in payload["data"])
+
+
+def test_label_grouping_says_issues_count_in_several_groups(cli, golden_env):
+    payload = json_output(cli("issues", "--json", "--group-by", "label"))
+
+    assert payload["meta"]["notes"] == ["1 issue counts in more than one label group"]
+    assert sum(1 for row in payload["data"] if row["key"] == "ABC-5") == 2
+
+
+def test_unknown_group_by_fails(cli, golden_env):
+    result = cli("issues", "--group-by", "colour")
+
+    assert result.exit_code == 1
+    assert "--group-by" in result.stderr
+
+
+def test_unknown_where_field_prints_the_field_list(cli, golden_env):
+    result = cli("issues", "--where", "colour = red")
+
+    assert result.exit_code == 1
+    for name in FIELDS:
+        assert name in result.stderr
+
+
+def test_profile_from_flag_then_env_then_default(cli, golden_env, tmp_path):
+    config.save_profile(golden_profile("other"))
+    build_store(config.store_path("other"), golden_issues()[:1]).close()
+
+    default = json_output(cli("issues", "--json"))
+    from_env = json_output(cli("issues", "--json", env={"JIRASTAT_PROFILE": "other"}))
+    from_flag = json_output(
+        cli("issues", "--json", "--profile", "team", env={"JIRASTAT_PROFILE": "other"})
+    )
+
+    assert (default["meta"]["profile"], len(default["data"])) == ("team", 10)
+    assert (from_env["meta"]["profile"], len(from_env["data"])) == ("other", 1)
+    assert from_flag["meta"]["profile"] == "team"
+
+
+def test_missing_store_asks_for_a_sync(cli):
+    config.save_profile(golden_profile("empty"))
+
+    result = cli("issues")
+
+    assert result.exit_code == 1
+    assert "jirastat sync" in result.stderr
+
+
+def test_commands_rederive_when_stage_overrides_change(cli, golden_env):
+    before = json_output(cli("issues", "--json", "--where", "back_transitions > 0"))
+    config.save_profile(golden_profile(stages={}))
+    after = json_output(cli("issues", "--json", "--where", "back_transitions > 0"))
+
+    assert [r["key"] for r in before["data"]] == ["ABC-4", "ABC-5"]
+    assert [r["key"] for r in after["data"]] == ["ABC-4"]
