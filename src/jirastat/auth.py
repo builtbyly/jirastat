@@ -30,4 +30,9 @@ def get_token(email: str) -> str:
 
 
 def save_token(email: str, token: str) -> None:
-    keyring.set_password(SERVICE, email, token)
+    try:
+        keyring.set_password(SERVICE, email, token)
+    except KeyringError as e:
+        raise AuthError(
+            f"could not save the token to the keyring ({e}); set {ENV_VAR} instead"
+        ) from e

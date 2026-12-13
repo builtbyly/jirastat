@@ -21,7 +21,7 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
     now = clock()
     by = window.by or "created"
     selection = select(
-        flt, now, window=None, group_by=group_by, date_field=by, where="stage = 'active'"
+        flt, now, window=None, group_by=group_by, date_field=by, where="age IS NOT NULL"
     )
     rows = selection.rows(
         store,
