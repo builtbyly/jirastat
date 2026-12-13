@@ -8,7 +8,7 @@ import pytest
 
 from jirastat.filters.compile import compile_filter
 from jirastat.filters.options import build_filter, build_window
-from jirastat.metrics import aging, cycle, issues, throughput
+from jirastat.metrics import aging, cycle, issues, rework, status_time, throughput
 
 from fixtures import GOLDEN_NOW, at, build_store
 
@@ -349,3 +349,124 @@ def test_aging_group_by_label(run):
         ("backend", "ABC-9"),
         ("frontend", "ABC-6"),
     ]
+
+
+# rework -----------------------------------------------------------------------------------
+# Resolved in the default window: ABC-1..5. ABC-3 reopened once; ABC-4 and ABC-5 each moved
+# from active back to the queue once.
+
+
+def test_rework_share_and_totals(run):
+    result = run(rework.run)
+
+    assert result.meta["summary"] == [
+        {
+            "issues": 5,
+            "reworked": 3,
+            "share": pytest.approx(0.6),
+            "reopens": 1,
+            "back_transitions": 2,
+        }
+    ]
+    assert result.meta["counts"] == {"issues": 5}
+
+
+def test_rework_ranks_reworked_issues(run):
+    result = run(rework.run)
+
+    assert [(r["key"], r["reopens"], r["back_transitions"], r["rework"]) for r in result.rows] == [
+        ("ABC-3", 1, 0, 1),
+        ("ABC-4", 0, 1, 1),
+        ("ABC-5", 0, 1, 1),
+    ]
+
+
+def test_rework_window_and_grouping(run):
+    wider = run(rework.run, since="2024-01-01")
+    by_type = run(rework.run, group_by="type")
+
+    assert (wider.meta["summary"][0]["issues"], wider.meta["summary"][0]["share"]) == (6, 0.5)
+    assert [(s["type"], s["issues"], s["reworked"]) for s in by_type.meta["summary"]] == [
+        ("Bug", 1, 1),
+        ("Story", 3, 2),
+        ("Task", 1, 0),
+    ]
+    assert [(r["type"], r["key"]) for r in by_type.rows] == [
+        ("Bug", "ABC-3"),
+        ("Story", "ABC-4"),
+        ("Story", "ABC-5"),
+    ]
+
+
+# status-time ------------------------------------------------------------------------------
+# Days per status for ABC-1..5, clipped at resolved:
+#   To Do 10, 5, 2, 1 + 2, 2   In Progress 5, 2 + 2, 2 + 4, 2 + 6   Done (before the reopen)
+#   5 for ABC-3   Blocked 2 for ABC-5. The total, 52 days, equals the sum of their lead times.
+
+
+def test_status_time_per_status_clipped_at_resolved(run):
+    result = run(status_time.run)
+
+    assert result.rows == [
+        approx_row(r)
+        for r in [
+            {
+                "status": "In Progress",
+                "stage": "active",
+                "issues": 4,
+                "median_days": 5.5,
+                "p85_days": 7.1,
+                "total_days": 23.0,
+                "share": 23 / 52,
+            },
+            {
+                "status": "To Do",
+                "stage": "queue",
+                "issues": 5,
+                "median_days": 3.0,
+                "p85_days": 7.0,
+                "total_days": 22.0,
+                "share": 22 / 52,
+            },
+            {
+                "status": "Done",
+                "stage": "done",
+                "issues": 1,
+                "median_days": 5.0,
+                "p85_days": 5.0,
+                "total_days": 5.0,
+                "share": 5 / 52,
+            },
+            {
+                "status": "Blocked",
+                "stage": "queue",
+                "issues": 1,
+                "median_days": 2.0,
+                "p85_days": 2.0,
+                "total_days": 2.0,
+                "share": 2 / 52,
+            },
+        ]
+    ]
+
+
+def test_status_time_clips_open_issues_at_now(run):
+    # Created since 03-15: ABC-7 (To Do 12 days), ABC-9 (To Do 3, In Progress 9),
+    # ABC-10 (To Do 2, In Progress 2), all still open at GOLDEN_NOW.
+    result = run(status_time.run, since="2025-03-15", by="created")
+
+    assert [(r["status"], r["issues"], r["median_days"], r["total_days"]) for r in result.rows] == [
+        ("To Do", 3, 3, 17),
+        ("In Progress", 2, 5.5, 11),
+    ]
+    assert result.meta["counts"] == {"issues": 3}
+
+
+def test_status_time_shares_add_up_within_each_group(run):
+    result = run(status_time.run, group_by="type")
+
+    story = {r["status"]: r["total_days"] for r in result.rows if r["type"] == "Story"}
+    assert story == {"In Progress": 19, "To Do": 10, "Blocked": 2}
+    for group in ("Bug", "Story", "Task"):
+        shares = [r["share"] for r in result.rows if r["type"] == group]
+        assert sum(shares) == pytest.approx(1)
