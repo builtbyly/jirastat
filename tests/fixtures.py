@@ -1,7 +1,10 @@
 """Builders for synthetic, Jira-shaped payloads. No value here comes from a real site."""
 
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+
+import httpx
 
 SITE = "https://example.atlassian.net"
 API = f"{SITE}/rest/api/3"
@@ -153,3 +156,68 @@ def per_issue_page(histories: list[dict], start_at: int, total: int) -> dict:
         "isLast": start_at + len(histories) >= total,
         "values": histories,
     }
+
+
+def field_payload() -> list[dict]:
+    return [
+        {"id": "summary", "name": "Summary", "custom": False},
+        {"id": "customfield_team", "name": "Team", "custom": True},
+        {"id": "customfield_epic", "name": "Epic Link", "custom": True},
+    ]
+
+
+class FakeJira:
+    """A respx-backed stand-in for one Jira site. Searches containing `updated >=` return
+    only the keys in `changed` (all issues when it is None)."""
+
+    def __init__(self, issues: list[FakeIssue], timezone: str = "UTC"):
+        self.issues = {i.key: i for i in issues}
+        self.timezone = timezone
+        self.changed: set[str] | None = None
+        self.searches: list[dict] = []
+        self.bulk_status = 200
+
+    def set_issues(self, issues: list[FakeIssue]) -> None:
+        self.issues = {i.key: i for i in issues}
+
+    def install(self, router) -> None:
+        router.get(f"{API}/myself").mock(side_effect=self._myself)
+        router.get(f"{API}/status").respond(json=status_payload())
+        router.get(f"{API}/field").respond(json=field_payload())
+        router.post(f"{API}/search/jql").mock(side_effect=self._search)
+        self.bulk_route = router.post(f"{API}/changelog/bulkfetch").mock(side_effect=self._bulk)
+        self.per_issue_route = router.get(
+            url__regex=rf"{API}/issue/(?P<issue_id>\d+)/changelog"
+        ).mock(side_effect=self._per_issue)
+
+    def _by_id(self) -> dict[str, FakeIssue]:
+        return {i.id: i for i in self.issues.values()}
+
+    def _myself(self, request):
+        return httpx.Response(
+            200,
+            json={"accountId": "abc123", "displayName": "You", "timeZone": self.timezone},
+        )
+
+    def _search(self, request):
+        body = json.loads(request.content)
+        self.searches.append(body)
+        if body["fields"] == ["id"]:
+            return httpx.Response(
+                200, json={"issues": [{"id": i.id} for i in self.issues.values()]}
+            )
+        issues = list(self.issues.values())
+        if "updated >=" in body["jql"] and self.changed is not None:
+            issues = [i for i in issues if i.key in self.changed]
+        return httpx.Response(200, json=search_page(issues))
+
+    def _bulk(self, request):
+        if self.bulk_status != 200:
+            return httpx.Response(self.bulk_status, json={"errorMessages": ["bulk failed"]})
+        by_id = self._by_id()
+        ids = json.loads(request.content)["issueIdsOrKeys"]
+        return httpx.Response(200, json=bulk_page({i: by_id[i].histories for i in ids}))
+
+    def _per_issue(self, request, issue_id):
+        histories = self._by_id()[issue_id].histories
+        return httpx.Response(200, json=per_issue_page(histories, 0, len(histories)))
