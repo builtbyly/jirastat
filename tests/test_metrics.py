@@ -388,7 +388,6 @@ def test_aging_ignores_a_window(run):
     result = run(aging.run, since="2025-03-29")
 
     assert len(result.rows) == 3
-    assert any("no window" in note for note in result.meta["notes"])
 
 
 def test_aging_group_by_label(run):

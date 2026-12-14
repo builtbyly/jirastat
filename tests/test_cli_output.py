@@ -62,14 +62,18 @@ def test_metric_commands_share_the_filter_options(cli, command):
         "--exclude-label",
         "--epic",
         "--assignee",
-        "--since",
-        "--until",
-        "--by",
         "--where",
         "--filter",
         "--group-by",
+        *(() if command == "aging" else ("--since", "--until", "--by")),
     ]:
         assert option in result.stdout
+
+
+def test_aging_offers_no_window_options_because_it_has_no_window(cli):
+    result = cli("aging", "--help")
+
+    assert not any(option in result.stdout for option in ("--since", "--until", "--by "))
 
 
 def test_table_is_the_default(cli, golden_env):
@@ -530,3 +534,62 @@ def test_help_topics_fit_60_columns_with_bold_terms_and_a_see_also(cli, topic):
 
 def test_help_topics_keep_config_section_names(cli):
     assert "[profiles.NAME.stages]" in cli("help", "stages").stdout
+
+
+HELP_COMMANDS = [*ALL_COMMANDS]
+
+
+@pytest.mark.parametrize("command", HELP_COMMANDS)
+def test_command_help_works_in_both_orders_and_shows_examples(cli, command):
+    after = cli(command, "help")
+    flag = cli(command, "--help")
+
+    assert after.exit_code == flag.exit_code == 0
+    assert after.stdout == flag.stdout
+    assert "Examples" in flag.stdout
+    assert f"jirastat {command}" in flag.stdout
+
+
+def test_the_overview_lists_every_command_with_its_whole_summary(cli):
+    from jirastat.cli import app
+
+    overview = " ".join(cli("--help", env={"COLUMNS": "80"}).stdout.split())
+    commands = {c.name or c.callback.__name__.replace("_", "-"): c for c in app.registered_commands}
+
+    for name in [*ALL_COMMANDS, "help"]:
+        short = commands[name].short_help
+        assert short and len(short.split()) <= 7, name
+        assert short in overview, name
+
+
+def help_in_a_terminal(*args, columns):
+    """Help as a real terminal of this width prints it. Typer's test runner forces help to
+    80 columns, so this runs jirastat in a subprocess."""
+    import os
+    import subprocess
+    import sys
+
+    code = "import sys; from jirastat.cli import app; sys.argv[0] = 'jirastat'; app()"
+    env = {**os.environ, "COLUMNS": str(columns), "NO_COLOR": "1"}
+    result = subprocess.run(
+        [sys.executable, "-c", code, *args], env=env, capture_output=True, text=True
+    )
+    return result.stdout
+
+
+def test_help_is_boxed_in_a_wide_terminal_and_plain_in_a_narrow_one():
+    wide = help_in_a_terminal("cycle", "--help", columns=120)
+    narrow = help_in_a_terminal("cycle", "--help", columns=60)
+
+    assert "╭" in wide
+    assert "╭" not in narrow
+    assert max(len(line) for line in narrow.splitlines()) <= 60
+
+
+def test_options_name_a_placeholder_and_their_default():
+    text = " ".join(help_in_a_terminal("cycle", "--help", columns=60).split())
+
+    for placeholder in ["--profile NAME", "--since WHEN", "--until WHEN", "--where EXPR"]:
+        assert placeholder in text
+    assert "Default: 90 days before --until" in text
+    assert "Default: resolved" in text

@@ -39,8 +39,6 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
         meta["notes"].append(reference_note(reference))
     else:
         meta["notes"].append("nothing marked: no issues resolved in the last 90 days")
-    if window.since is not None or window.until is not None:
-        meta["notes"].append("aging has no window; --since and --until do nothing")
     meta["notes"] += multi_group_notes(store, selection, group_by)
     return Result(rows, meta)
 
