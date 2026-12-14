@@ -36,6 +36,7 @@ from jirastat.metrics import (
     cycle,
     data_start,
     forecast,
+    growth,
     issues,
     rework,
     status_time,
@@ -801,6 +802,86 @@ def forecast_command(
             )
         result.meta = {"profile": prof.name, **result.meta}
         output.render(result, fmt, _forecast_view(deadline is not None))
+
+
+GROWTH_VIEW = output.View(
+    "Scope growth",
+    "issues, {span}",
+    optional=("done", "started", "net_per_week"),
+    legend=_legend(
+        [
+            ("at start", "members when work started, or at --since"),
+            ("added", "issues that joined since then"),
+            ("removed", "issues that left; a move counts in both epics"),
+            ("growth%", "(added − removed) / at start"),
+            ("net/week", "(added − removed) per week"),
+        ],
+        "growth",
+        ("metrics",),
+    ),
+)
+
+
+@app.command("growth", short_help="How much each epic grew.")
+def growth_command(
+    profile: ProfileOpt = None,
+    fmt: FormatOpt = output.OutputFormat.TABLE,
+    as_json: JsonOpt = False,
+    type_: TypeOpt = None,
+    label: LabelOpt = None,
+    exclude_label: ExcludeLabelOpt = None,
+    epic: Annotated[
+        list[str] | None,
+        typer.Option("--epic", metavar="KEY", help="Only this epic, such as ABC-100. Repeatable."),
+    ] = None,
+    assignee: AssigneeOpt = None,
+    since: Annotated[
+        str | None,
+        typer.Option(
+            "--since",
+            metavar="WHEN",
+            help="Count from this date instead of each epic's work start.",
+        ),
+    ] = None,
+    until: UntilOpt = None,
+    where: WhereOpt = None,
+    filter_: FilterOpt = None,
+) -> None:
+    """How much each epic grew: the issues it held when work on it started, how many
+    joined and left since, and how many it holds now. Use it to adjust a forecast's item
+    count.
+
+    \b
+    Examples
+      jirastat growth
+      jirastat growth --epic ABC-100
+      jirastat growth --since 2026-10-01     from a date
+      jirastat growth --where 'type != Bug'
+
+    Work on an epic starts when one of its issues first goes active while in it. The
+    filters pick the member issues. An issue moved to an epic outside the synced issues
+    counts as removed; an issue that left the synced JQL leaves no trace.
+    """
+    with _reported_errors():
+        fmt = _output_format(fmt, as_json)
+        prof = config.load_profile(profile)
+        now = clock.now()
+        expr = build_filter(
+            types=type_ or (),
+            labels=label or (),
+            exclude_labels=exclude_label or (),
+            assignees=assignee or (),
+            filter_names=filter_ or (),
+            named_filters=prof.filters,
+            where=where,
+        )
+        flt = compile_filter(expr, now)
+        window = build_window(since, until, None, now)
+        with _open_store(prof) as store:
+            window = _from_the_data(store, window)
+            result = growth.run(store, flt, window, lambda: now, epics=epic or ())
+        result.meta = {"profile": prof.name, **result.meta}
+        output.render(result, fmt, GROWTH_VIEW)
 
 
 def _from_the_data(store: Store, window: Window) -> Window:

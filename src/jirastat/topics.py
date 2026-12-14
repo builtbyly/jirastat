@@ -66,6 +66,14 @@ Statistics: [bold]n[/bold] counts the issues, [bold]pXX[/bold] is the time XX% o
 them took at most. p50 is normal flow, p85 is what to
 commit to, p95 finds outliers.
 
+Per epic, growth counts from work start, when one of its
+issues is first active in it, or from --since:
+
+  [bold]at start[/bold]   its issues at that moment
+  [bold]added[/bold]      joins since, moves in included
+  [bold]removed[/bold]    leaves since, moves out included
+  [bold]growth[/bold]     (added − removed) / at start
+
 [bold]Good to know[/bold]
 
   • resolved is the last entry into done, and only for
@@ -80,6 +88,9 @@ commit to, p95 finds outliers.
   • Windowed commands count an issue resolved in the
     window: the last 90 days unless --since or --until
     say otherwise. --by changes the date.
+  • growth sees synced issues only: a move to an epic
+    outside them counts as removed, and an issue that
+    left the JQL leaves no trace.
 
 [bold]See also[/bold]
 
@@ -119,7 +130,8 @@ verdict follows all done%: [bold]On track[/bold] at 85% or more,
   • The filters pick both the history and, without
     --items, the open issues to finish.
   • It assumes the team keeps its pace and no new work
-    joins. Leave room for holidays and scope growth.
+    joins. Leave room for holidays and scope growth;
+    jirastat growth shows how much epics grew.
 
 [bold]See also[/bold]
 

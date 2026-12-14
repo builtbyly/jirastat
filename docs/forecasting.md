@@ -55,7 +55,7 @@ the weeks it learns from  │   the weeks it plays out
 
 The forecast assumes the coming weeks look like the past ones. It does not know about:
 
-- Work that grows. If 23 items become 30, forecast again with 30.
+- Work that grows. If 23 items become 30, forecast again with 30. `jirastat growth` shows how much past epics grew after work on them started.
 - Issues split or merged differently from before.
 - Vacations, holidays inside the forecast, on-call duty or other projects.
 - Dependencies on other teams that stall the work.
@@ -67,4 +67,5 @@ Re-run the forecast every week or two. The dates should settle as the work progr
 - `jirastat help forecast`: the short version in the terminal.
 - `jirastat forecast --help`: every option.
 - `jirastat throughput`: the weekly counts the forecast draws from.
+- `jirastat growth`: how much each epic grew, to size the room to leave.
 - ghstat's `docs/forecasting.md`: the same method over merged pull requests.

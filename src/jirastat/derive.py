@@ -3,11 +3,13 @@ import json
 
 from jirastat.store import DERIVED_ISSUE_TABLES, Store
 
-DERIVE_VERSION = 2
+DERIVE_VERSION = 3
 
 CATEGORY_STAGES = {"new": "queue", "indeterminate": "active", "done": "done"}
 FALLBACK_STAGE = "queue"
 STATUS_ITEMS = "coalesce(field_id, field) = 'status'"
+# Jira records a move between parents under this field, with the parent keys as strings.
+PARENT_ITEMS = "field = 'IssueParentAssociation'"
 
 DERIVE_SQL = [
     """
@@ -177,6 +179,38 @@ DERIVE_SQL = [
         reopens,
         back_transitions
     FROM spans
+    """,
+    # One row per stay in an epic. An issue that moved started under the parent its first
+    # move left, which may be none; a parent is an epic when it is some issue's current
+    # epic or a synced Epic.
+    f"""
+    INSERT INTO epic_memberships
+    WITH moves AS (
+        SELECT *, row_number() OVER (PARTITION BY issue_id ORDER BY "at", history_id) AS seq
+        FROM field_changes
+        WHERE {PARENT_ITEMS}
+    ),
+    stays AS (
+        SELECT
+            b.issue_id,
+            CASE WHEN m.issue_id IS NULL THEN b.epic ELSE m.from_string END AS epic,
+            b.created AS joined,
+            0 AS seq
+        FROM issue_base b
+        LEFT JOIN moves m ON m.issue_id = b.issue_id AND m.seq = 1
+        UNION ALL
+        SELECT issue_id, to_string, "at", seq FROM moves
+    ),
+    spans AS (
+        SELECT *, lead(joined) OVER (PARTITION BY issue_id ORDER BY seq) AS left_at FROM stays
+    )
+    SELECT issue_id, epic, joined, left_at
+    FROM spans
+    WHERE epic IN (
+        SELECT b.epic FROM issue_base b WHERE b.epic IS NOT NULL
+        UNION
+        SELECT b.key FROM issue_base b WHERE b.type = 'Epic'
+    )
     """,
     """
     INSERT INTO issues

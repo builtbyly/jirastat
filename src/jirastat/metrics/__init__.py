@@ -106,7 +106,7 @@ def group_column(group_by: str | None) -> str:
     return f'group_key AS "{group_by}", ' if group_by else ""
 
 
-def base_meta(flt: Compiled, window: Window | None, by: str, group_by: str | None) -> dict:
+def base_meta(flt: Compiled, window: Window | None, by: str | None, group_by: str | None) -> dict:
     return {
         "filter": flt.text,
         "window": (

@@ -13,6 +13,7 @@ DERIVED_ISSUE_TABLES = (
     "field_changes",
     "status_intervals",
     "issue_metrics",
+    "epic_memberships",
 )
 ISSUE_TABLES = RAW_ISSUE_TABLES + DERIVED_ISSUE_TABLES
 
@@ -96,6 +97,12 @@ CREATE TABLE IF NOT EXISTS issue_metrics (
     flow_efficiency DOUBLE,
     reopens INTEGER,
     back_transitions INTEGER
+);
+CREATE TABLE IF NOT EXISTS epic_memberships (
+    issue_id VARCHAR,
+    epic VARCHAR,
+    joined TIMESTAMPTZ,
+    left_at TIMESTAMPTZ
 );
 CREATE OR REPLACE MACRO issue_view(now) AS TABLE
 SELECT

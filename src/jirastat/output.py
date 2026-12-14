@@ -53,8 +53,11 @@ TABLE_HEADERS = {
     "history_weeks": "history weeks",
     "deadline_weeks": "weeks to deadline",
     "chance_all": "all done%",
+    "at_start": "at start",
+    "growth": "growth%",
+    "net_per_week": "net/week",
 }
-PERCENT = frozenset({"flow_efficiency", "share", "chance", "chance_all"})
+PERCENT = frozenset({"flow_efficiency", "share", "chance", "chance_all", "growth"})
 SMALL_N = 5
 SMALL_N_NOTE = f"dim: under {SMALL_N} issues; percentiles rest on one or two"
 FLEX_MIN_WIDTH = 12

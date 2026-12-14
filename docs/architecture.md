@@ -10,7 +10,8 @@ This document is for engineers changing jirastat's code. It shows where each job
               sync                           derive                     metric commands
 Jira REST ─────────▶ jira ─▶ sync ─▶ raw_* ════▶ issues, transitions, ════▶ filters ─▶ metrics ─▶ output
                     (client,        (DuckDB      status_intervals,          (parse,     (SQL over   (table,
-                     changelog)      file)       issue_metrics               compile)    issue_view) json, csv)
+                     changelog)      file)       issue_metrics,              compile)    issue_view) json, csv)
+                                                 epic_memberships
 ```
 
 Raw and derived data are separate so that a change in how jirastat reads the JSON needs no new sync. A derive hash in `sync_state` covers the stage overrides and `DERIVE_VERSION`; any command that opens the store rebuilds the derived tables when the hash changes.
@@ -27,10 +28,11 @@ Raw and derived data are separate so that a change in how jirastat reads the JSO
 | `jira/changelog.py` | Two ways to fetch changelogs: `bulk` (one call per batch of issues) and `per-issue`. |
 | `sync.py` | Full or incremental sync, removal of issues that left the JQL, the summary report. |
 | `store.py` | The DuckDB schema, transactions and the `issue_view(now)` table macro that metrics read. |
-| `derive.py` | SQL that rebuilds the derived tables from raw JSON: stages, transitions, status intervals, per-issue times. |
+| `derive.py` | SQL that rebuilds the derived tables from raw JSON: stages, transitions, status intervals, per-issue times, and `epic_memberships`, one row per stay of an issue in an epic, from its `IssueParentAssociation` changes. |
 | `filters/` | `--where` expressions: `parser.py` parses, `fields.py` lists the fields, `compile.py` turns them into SQL with parameters, `options.py` turns the shared flags into a filter and a `Window`. |
 | `metrics/` | One module per command. `__init__.py` holds `select()`, which applies a filter, a window and a grouping to `issue_view`, plus shared notes and `base_meta`. Each `run()` returns a `Result` of rows and meta. |
 | `metrics/forecast.py` | The Monte Carlo forecast; see [forecasting.md](forecasting.md). |
+| `metrics/growth.py` | Scope growth per epic over `epic_memberships`: the issues at work start, the joins and leaves since, the issues now. `--epic` picks epics by membership here, so it is not part of the filter. |
 | `output.py` | Renders a `Result` as a table, JSON or CSV. A `View` says how a command reads as a table: title, unit, the column that shrinks, the columns that drop. |
 | `style.py` | The palette: one Rich style per job. |
 | `topics.py` | The glossary pages behind `jirastat help TOPIC`. |
@@ -56,7 +58,7 @@ Raw and derived data are separate so that a change in how jirastat reads the JSO
 |---|---|
 | A new field for `--where` | `filters/fields.py`, and the column in `store.issue_view` if it is new |
 | A new per-issue time | `derive.py` (`issue_metrics`), `store.py` (schema), then bump `DERIVE_VERSION` |
-| A new metric command | a module in `metrics/`, a `View` and an entry in `cli.METRICS` and `cli.METRIC_HELP`, a topic line in `topics.py` |
+| A new metric command | a module in `metrics/`, a `View` and an entry in `cli.METRICS` and `cli.METRIC_HELP`, a topic line in `topics.py`. A command whose options differ from the shared set gets its own function, as `cli.forecast_command` and `cli.growth_command` do |
 | A column header, percent column or drop order | `output.TABLE_HEADERS`, `output.PERCENT`, the command's `View.optional` |
 | A style | `style.py`; nothing else names a color |
 | How a status maps to a stage | `derive.stage_of`; the profile's `[stages]` overrides it |

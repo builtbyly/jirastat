@@ -11,6 +11,7 @@ COMMANDS = [
     "rework",
     "status-time",
     "issues",
+    "growth",
     "fields",
 ]
 

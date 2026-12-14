@@ -1,6 +1,6 @@
 # jirastat
 
-`jirastat` syncs the issues of a Jira Cloud project, with their full changelogs, into a local DuckDB file. It then computes flow metrics from that file without touching the network: cycle time, lead time, wait and active time, flow efficiency, throughput, aging work in progress, rework and time in status. Use it to find bottlenecks and to give estimates a factual basis.
+`jirastat` syncs the issues of a Jira Cloud project, with their full changelogs, into a local DuckDB file. It then computes flow metrics from that file without touching the network: cycle time, lead time, wait and active time, flow efficiency, throughput, aging work in progress, rework, time in status and how much each epic grew. Use it to find bottlenecks and to give estimates a factual basis.
 
 Every command prints a table by default, and JSON or CSV with `--format json` or `--format csv`. A script or a web UI can read the JSON output or query the DuckDB file directly.
 
@@ -19,7 +19,7 @@ uv tool install .
 jirastat --help
 ```
 
-The help lists `init`, `sync`, `cycle`, `throughput`, `aging`, `rework`, `status-time`, `issues`, `forecast`, `fields` and `help`. `jirastat help stages`, `metrics` and `forecast` explain the terms. To upgrade after pulling changes, run `uv tool install --force .`.
+The help lists `init`, `sync`, `cycle`, `throughput`, `aging`, `rework`, `status-time`, `issues`, `forecast`, `growth`, `fields` and `help`. `jirastat help stages`, `metrics` and `forecast` explain the terms. To upgrade after pulling changes, run `uv tool install --force .`.
 
 ## Set Up a Profile
 
@@ -122,6 +122,20 @@ Durations are calendar days. Each issue's timeline starts at its creation, in it
 | `age` | For open issues in an active stage: now minus the first entry into an active stage |
 
 `wait_time + active_time = lead_time` holds for every resolved issue. Time spent in done before a reopen counts as wait. An issue that never entered an active stage has no cycle time; `cycle` reports how many such issues it left out.
+
+Per epic, `growth` counts the issues that were in it at one moment and the moves in and out after it. An issue is in an epic from its creation under it, or from the change that moved it there, until the change that moved it out. Work on an epic starts when one of its issues is first in an active stage while in it.
+
+| Metric | Definition |
+|---|---|
+| `at_start` | Issues in the epic when work on it started, or at `--since` |
+| `added` | Issues that joined it since, moves from another epic included |
+| `removed` | Issues that left it since, moves to another epic included |
+| `now` | Issues in it at the end: now, or the end of the `--until` day |
+| `done` | Of those, the issues resolved by then |
+| `growth` | `(added − removed) / at_start` |
+| `net_per_week` | `added − removed` per week since the start |
+
+`at_start + added − removed = now` holds for every epic. An issue that leaves and comes back counts in both `removed` and `added`.
 
 ## Commands
 
@@ -238,7 +252,39 @@ By then: 85% sure of at least 10 done
 All 23 done: 50% by 2027-05-09, 85% by 2027-05-23
 ```
 
-Each row of the table reads as a chance: an 85% `chance%` row gives the weeks and the finish date by which 85% of the simulated futures are done, for 50, 70, 85 and 95%. The finish date is the last day of the last week, and a deadline counts its own day. With `--deadline` it adds the items done by then and, under the table, `all done%`, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. Weeks before the synced data stay out of it, and an `--until` after today is an error that suggests `--deadline`, since those weeks have not happened. A `history:` note gives the weeks, the slowest and busiest week and the mean: check it before you trust the table, because in a 12-week history one busy week shows up in about one draw in twelve. The forecast assumes the team keeps its pace and that no new work joins the items. It does not model holidays or scope growth, so leave room for both. `jirastat help metrics` explains the numbers.
+Each row of the table reads as a chance: an 85% `chance%` row gives the weeks and the finish date by which 85% of the simulated futures are done, for 50, 70, 85 and 95%. The finish date is the last day of the last week, and a deadline counts its own day. With `--deadline` it adds the items done by then and, under the table, `all done%`, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. Weeks before the synced data stay out of it, and an `--until` after today is an error that suggests `--deadline`, since those weeks have not happened. A `history:` note gives the weeks, the slowest and busiest week and the mean: check it before you trust the table, because in a 12-week history one busy week shows up in about one draw in twelve. The forecast assumes the team keeps its pace and that no new work joins the items. It does not model holidays or scope growth, so leave room for both; `jirastat growth` shows how much epics grew after work on them started. `jirastat help metrics` explains the numbers.
+
+### growth
+
+How much each epic grew: the issues it held when work on it started, how many joined and left since, and how many it holds now. Use it to adjust a forecast's item count. Each epic counts from its own work start; `--since` counts every epic from one date instead, and `--until` ends the count after that day.
+
+```sh
+jirastat growth
+jirastat growth --epic ABC-100 --since 2026-10-01
+```
+
+```text
+Scope growth (issues, since work started)
+
+ epic      started      at start   added   removed   now   done   growth%   net/week
+ ───────────────────────────────────────────────────────────────────────────────────
+ ABC-100   2025-01-06          5       4         3     6      1      20.0        0.1
+ ABC-200   2025-02-20          2       1         0     3      0      50.0        0.2
+
+1 epic not started yet, left out
+at start  members when work started, or at --since
+added     issues that joined since then
+removed   issues that left; a move counts in both epics
+growth%   (added − removed) / at start
+net/week  (added − removed) per week
+
+How to use: jirastat growth help
+Terms: jirastat help metrics
+```
+
+The filters pick the member issues, and work start comes from those issues only. `--epic` picks the epics to report by membership: an issue that left ABC-100 still counts in ABC-100's `removed`. An epic in which no issue has been active yet is left out, with a note, unless you pass `--since`. The command takes no `--by` or `--group-by`.
+
+`growth` reads the moves from each issue's changelog (the `IssueParentAssociation` field) and sees only synced issues. An issue moved to an epic outside the synced issues counts as removed, and an issue that left the JQL leaves no trace. A parent counts as an epic when it is some synced issue's epic or a synced issue of type Epic.
 
 ### fields
 
@@ -275,7 +321,7 @@ Named filters may not mention `assignee`; pass `--assignee` on the command line 
 
 ## Windows and Grouping
 
-`--since` and `--until` take a date or a relative date. An `--until` date counts through the end of that day, and the title shows that day. The window applies to `resolved` for `cycle`, `throughput`, `rework` and `status-time`, and defaults to the last 90 days. `issues` applies a window only when you pass `--since` or `--until`. `aging` takes no window. `--by created|resolved|updated` moves the window to another date field. The default is 90 days, not everything synced, because a sync fetches a project's whole history. A `--since` before the first synced issue prints a warning, since nothing earlier exists to count.
+`--since` and `--until` take a date or a relative date. An `--until` date counts through the end of that day, and the title shows that day. The window applies to `resolved` for `cycle`, `throughput`, `rework` and `status-time`, and defaults to the last 90 days. `issues` applies a window only when you pass `--since` or `--until`. `aging` takes no window, and `growth` counts from each epic's work start unless you pass `--since`. `--by created|resolved|updated` moves the window to another date field. The default is 90 days, not everything synced, because a sync fetches a project's whole history. A `--since` before the first synced issue prints a warning, since nothing earlier exists to count.
 
 `--group-by` takes one of `type`, `epic`, `label`, `assignee`, `week` or `month`. `week` uses ISO weeks and `month` calendar months of the window's date field, in UTC. An issue with several labels counts in each of its label groups, and the output notes how many issues did. Results are never grouped by assignee unless you ask.
 
@@ -305,7 +351,7 @@ Errors and warnings go to stderr as `error: …` or `warning: …`, and name the
 
 ## Querying the Store Directly
 
-The store is a plain DuckDB file. Raw issues and changelogs live in `raw_issues` and `raw_changelogs`; derived data in `issues`, `issue_labels`, `transitions`, `field_changes`, `status_intervals` and `issue_metrics`. The `issue_view(now)` table macro joins them and adds `labels` and `age`:
+The store is a plain DuckDB file. Raw issues and changelogs live in `raw_issues` and `raw_changelogs`; derived data in `issues`, `issue_labels`, `transitions`, `field_changes`, `status_intervals`, `issue_metrics` and `epic_memberships`, one row per stay of an issue in an epic (`left_at` is empty while it stays). The `issue_view(now)` table macro joins them and adds `labels` and `age`:
 
 ```sh
 duckdb ~/.local/share/jirastat/team.duckdb \
@@ -333,5 +379,5 @@ More for contributors:
 
 ## Roadmap
 
-- **Scope growth.** How much an epic grew after work on it started, to adjust a forecast's item count.
+- **forecast --growth.** Add the growth that `jirastat growth` measures to a forecast's item count, instead of adjusting `--items` by hand.
 - **Later.** GitHub pull request and review data as a second source, business-day durations, charts, and a web UI that reads the JSON output or the DuckDB file.

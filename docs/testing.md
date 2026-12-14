@@ -14,7 +14,7 @@ The suite needs no network and no Jira account, and runs in about 30 seconds.
 
 `tests/fixtures.py` builds fake issues and a fake Jira:
 
-- `make_issue(key, created, type, labels, transitions, ...)` returns an issue with its JSON and changelog. `transitions` are `(date, from_status, to_status)`; `changes` are edits to other fields.
+- `make_issue(key, created, type, labels, transitions, ...)` returns an issue with its JSON and changelog. `transitions` are `(date, from_status, to_status)`; `changes` are edits to other fields, as `(date, field, from, to)`. A move between epics is `(date, "IssueParentAssociation", from_key, to_key)`, with `None` for no parent; when the last `to_key` is an epic, pass it as `epic` too, so the issue's current epic agrees with its changelog.
 - `FakeJira` serves those issues through respx: search with paging, bulk and per-issue changelogs, statuses, fields and `myself`. Set `changed` to make an incremental search return only some keys, and `bulk_status` to make the bulk changelog endpoint fail.
 - `build_store(path, issues)` runs a real `run_sync` against `FakeJira` into a DuckDB file, so every metric test goes through sync and derive as the real tool does.
 
@@ -35,6 +35,7 @@ Expected numbers are worked out by hand from those comments, not copied from the
 | `test_sync.py`, `test_cli_sync.py` | Full and incremental sync, removed issues, the sync summary and progress |
 | `test_derive.py` | Stages, transitions, status intervals, per-issue times, rebuilds |
 | `test_metrics.py`, `test_forecast.py` | Each metric's numbers and notes over the golden dataset |
+| `test_growth.py` | Epic memberships and scope growth, over its own dataset of epic moves, `growth_issues()`, with the expected numbers worked out in its comments |
 | `test_cli_output.py` | Tables, JSON, CSV, notes, legends, help, colors and widths |
 | `test_cli_init.py`, `test_config.py`, `test_auth.py` | Profiles, the config file, the token |
 | `test_smoke.py` | Every command runs |

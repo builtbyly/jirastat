@@ -20,6 +20,7 @@ ALL_COMMANDS = [
     "status-time",
     "issues",
     "forecast",
+    "growth",
     "fields",
 ]
 METRIC_COMMANDS = ["cycle", "throughput", "aging", "rework", "status-time", "issues"]
@@ -39,7 +40,7 @@ def test_every_command_takes_format_and_the_json_short_form(cli, command):
     assert "--csv" not in result.stdout
 
 
-@pytest.mark.parametrize("command", [*METRIC_COMMANDS, "fields"])
+@pytest.mark.parametrize("command", [*METRIC_COMMANDS, "growth", "fields"])
 def test_json_flag_matches_format_json(cli, golden_env, command):
     assert json_output(cli(command, "--json")) == json_output(cli(command, "--format", "json"))
 
@@ -236,6 +237,8 @@ TABLE_COMMANDS = [
     ["issues", "--group-by", "label"],
     ["forecast"],
     ["forecast", "--items", "3", "--start", "2025-04-07", "--deadline", "2025-06-05"],
+    ["growth"],
+    ["growth", "--since", "2025-02-01", "--until", "2025-03-15"],
     ["fields"],
 ]
 
@@ -293,6 +296,11 @@ def test_the_aging_reference_note_fits_80_columns_with_large_numbers():
         (
             ["forecast", "--items", "3"],
             "Forecast (weeks, 3 items, resolved 2025-01-06 → 2025-03-30)",
+        ),
+        (["growth"], "Scope growth (issues, since work started)"),
+        (
+            ["growth", "--since", "2025-02-01", "--until", "2025-03-15"],
+            "Scope growth (issues, since 2025-02-01 through 2025-03-15)",
         ),
     ],
 )
@@ -597,7 +605,7 @@ def test_options_name_a_placeholder_and_their_default():
     assert "Default: resolved" in text
 
 
-@pytest.mark.parametrize("command", ["cycle", "forecast"])
+@pytest.mark.parametrize("command", ["cycle", "forecast", "growth"])
 def test_a_since_before_the_synced_data_warns(cli, golden_env, command):
     result = cli(command, "--since", "2024-06-01", "--format", "json")
 
