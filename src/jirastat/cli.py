@@ -832,6 +832,7 @@ def fields(fmt: FormatOpt = output.OutputFormat.TABLE, as_json: JsonOpt = False)
     Examples
       jirastat fields
       jirastat issues --where 'reopens > 0 and labels has api'
+      jirastat issues --where 'epic is empty and resolved is empty'
     """
     with _reported_errors():
         fmt = _output_format(fmt, as_json)

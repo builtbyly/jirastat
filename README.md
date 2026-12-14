@@ -259,10 +259,11 @@ jirastat cycle --type Bug --type Story --exclude-label spike
 ```sh
 jirastat issues --where 'labels has backend and (cycle_time > 10d or reopens > 0)'
 jirastat issues --where 'status in ("In Progress", "In Review") and age > 1w'
+jirastat issues --where 'epic is empty and resolved is empty'
 jirastat cycle --where 'created >= 2025-01-01 and not epic = ABC-100'
 ```
 
-Comparisons are `field op value` with `=`, `!=`, `<`, `<=`, `>` or `>=`, plus `field in (a, b)` and `field has value` for the multi-valued `labels`. Combine them with `and`, `or`, `not` and parentheses. Quote values that contain spaces. Matches on `type`, `status`, `assignee` and `epic` ignore case; label matches are exact. Durations are written `12h`, `3d` or `2w`; dates are `YYYY-MM-DD` or relative to now, such as `-30d`. An unknown field fails with the list of known fields.
+Comparisons are `field op value` with `=`, `!=`, `<`, `<=`, `>` or `>=`, plus `field in (a, b)` and `field has value` for the multi-valued `labels`. `field is empty` matches an issue with no value in that field (no labels, for `labels`; unresolved, for `resolved`), and `field is not empty` the rest. Combine them with `and`, `or`, `not` and parentheses. Quote values that contain spaces. Matches on `type`, `status`, `assignee` and `epic` ignore case; label matches are exact. Durations are written `12h`, `3d` or `2w`; dates are `YYYY-MM-DD` or relative to now, such as `-30d`. An unknown field fails with the list of known fields.
 
 **Named filters.** Store an expression under `[profiles.<name>.filters]` and apply it with `--filter`, which repeats:
 

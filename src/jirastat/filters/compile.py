@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from jirastat.filters.fields import Field, FilterError, lookup
-from jirastat.filters.parser import And, Compare, Expr, In, Not, Or, format_expr
+from jirastat.filters.parser import And, Compare, Empty, Expr, In, Not, Or, format_expr
 
 DURATION = re.compile(r"(\d+(?:\.\d+)?)([hdw]?)")
 RELATIVE_DATE = re.compile(r"-(\d+(?:\.\d+)?)([hdw])")
@@ -113,6 +113,13 @@ def _sql(expr: Expr, params: Params, now: datetime) -> str:
             _check_op(field, "in")
             placeholders = ", ".join(params.add(_value(field, v, now)) for v in values)
             return f"{_column(field)} IN ({placeholders})"
+        case Empty(name):
+            field = lookup(name)
+            if field.type == "multi":
+                return f"len({field.sql}) = 0"
+            if field.type == "string":
+                return f"({field.sql} IS NULL OR {field.sql} = '')"
+            return f"{field.sql} IS NULL"
         case Not(inner):
             return f"NOT coalesce(({_sql(inner, params, now)}), false)"
         case And(items):

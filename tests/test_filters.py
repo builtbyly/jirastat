@@ -5,7 +5,7 @@ import pytest
 from jirastat.filters.compile import Params, compile_filter
 from jirastat.filters.fields import FIELDS, FilterError
 from jirastat.filters.options import Window, build_filter, build_window
-from jirastat.filters.parser import And, Compare, In, Not, Or, format_expr, parse
+from jirastat.filters.parser import And, Compare, Empty, In, Not, Or, format_expr, parse
 
 from fixtures import GOLDEN_NOW, at, build_store
 
@@ -55,8 +55,23 @@ def test_syntax_errors_raise(text):
         parse(text)
 
 
+def test_parses_is_empty_and_is_not_empty():
+    assert parse("resolved is empty") == Empty("resolved")
+    assert parse("epic IS NOT EMPTY") == Not(Empty("epic"))
+    assert parse('labels has "empty"') == Compare("labels", "has", "empty")
+
+
+@pytest.mark.parametrize("text", ["resolved is", "resolved is full", "resolved is not"])
+def test_is_needs_empty_or_not_empty(text):
+    with pytest.raises(FilterError, match="is empty"):
+        parse(text)
+
+
 def test_format_round_trips():
-    expr = parse('not (type in (Bug, "User Story") or labels has x) and created >= -30d')
+    expr = parse(
+        'not (type in (Bug, "User Story") or labels has x) and created >= -30d'
+        " and epic is not empty and resolved is empty"
+    )
 
     assert parse(format_expr(expr)) == expr
 
@@ -81,6 +96,13 @@ def test_format_round_trips():
         ("age > 8d", ["ABC-6", "ABC-9"]),
         ("reopens > 0 or back_transitions > 0", ["ABC-3", "ABC-4", "ABC-5"]),
         ("flow_efficiency >= 0.6", ["ABC-4", "ABC-5", "ABC-8"]),
+        ("epic is not empty", ["ABC-2", "ABC-4"]),
+        (
+            "epic is empty",
+            ["ABC-1", "ABC-3", "ABC-5", "ABC-6", "ABC-7", "ABC-8", "ABC-9", "ABC-10"],
+        ),
+        ("labels is empty", ["ABC-1", "ABC-7", "ABC-8", "ABC-10"]),
+        ("labels is not empty and not labels has backend", ["ABC-4", "ABC-6"]),
         (
             "(type = Story or type = Bug) and not labels has backend",
             ["ABC-4", "ABC-6", "ABC-8", "ABC-10"],
@@ -89,6 +111,16 @@ def test_format_round_trips():
 )
 def test_filters_select_the_expected_issues(store, expr, keys):
     assert select_keys(store, expr) == keys
+
+
+@pytest.mark.parametrize("field", ["resolved", "assignee", "cycle_time"])
+def test_is_empty_matches_what_the_store_holds_as_missing(store, field):
+    missing = store.rows(f"SELECT key FROM issue_view($1) WHERE {field} IS NULL", [GOLDEN_NOW])
+    expected = sorted((r["key"] for r in missing), key=lambda k: int(k.split("-")[1]))
+
+    assert expected  # the golden dataset has issues without each of these
+    assert select_keys(store, f"{field} is empty") == expected
+    assert set(select_keys(store, f"{field} is not empty")).isdisjoint(expected)
 
 
 def test_unknown_field_lists_every_field():

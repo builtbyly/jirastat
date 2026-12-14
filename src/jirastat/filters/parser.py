@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from jirastat.filters.fields import FilterError
 
 COMPARISONS = ("=", "!=", "<", "<=", ">", ">=")
-KEYWORDS = ("and", "or", "not", "in", "has")
+KEYWORDS = ("and", "or", "not", "in", "has", "is", "empty")
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,13 @@ class Compare:
 class In:
     field: str
     values: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Empty:
+    """`field is empty`: the field holds no value (no labels, for a multi-valued field)."""
+
+    field: str
 
 
 @dataclass(frozen=True)
@@ -36,7 +43,7 @@ class Or:
     items: tuple["Expr", ...]
 
 
-Expr = Compare | In | Not | And | Or
+Expr = Compare | In | Empty | Not | And | Or
 
 TOKEN = re.compile(
     r"""\s*(?:
@@ -158,6 +165,8 @@ class _Parser:
         if self.at_keyword("has"):
             self.take()
             return Compare(field.text, "has", self.value())
+        if self.at_keyword("is"):
+            return self.emptiness(field)
         op = self.take()
         if op.kind != "op":
             raise FilterError(
@@ -165,6 +174,21 @@ class _Parser:
                 f"at position {op.pos}"
             )
         return Compare(field.text, op.text, self.value())
+
+    def emptiness(self, field: Token) -> Expr:
+        self.take()  # is
+        negated = self.at_keyword("not")
+        if negated:
+            self.take()
+        if not self.at_keyword("empty"):
+            raise _emptiness_error(field, self.peek())
+        self.take()
+        return Not(Empty(field.text)) if negated else Empty(field.text)
+
+
+def _emptiness_error(field: Token, after: Token | None) -> FilterError:
+    where = f"at position {after.pos}" if after else "at the end"
+    return FilterError(f"expected `{field.text} is empty` or `{field.text} is not empty`, {where}")
 
 
 def parse(text: str) -> Expr:
@@ -182,7 +206,7 @@ def all_of(exprs: Iterable[Expr]) -> Expr | None:
 
 def fields_used(expr: Expr) -> Iterator[str]:
     match expr:
-        case Compare(field=field) | In(field=field):
+        case Compare(field=field) | In(field=field) | Empty(field=field):
             yield field
         case Not(expr=inner):
             yield from fields_used(inner)
@@ -205,6 +229,10 @@ def format_expr(expr: Expr | None) -> str:
             return f"{field} {op} {_quote(value)}"
         case In(field, values):
             return f"{field} in ({', '.join(_quote(v) for v in values)})"
+        case Not(Empty(field)):
+            return f"{field} is not empty"
+        case Empty(field):
+            return f"{field} is empty"
         case Not(inner):
             text = format_expr(inner)
             return f"not ({text})" if isinstance(inner, And | Or) else f"not {text}"
