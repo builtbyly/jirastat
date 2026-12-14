@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from jirastat.filters.compile import compile_filter
-from jirastat.filters.options import build_filter, build_window
+from jirastat.filters.options import Window, build_filter, build_window
 from jirastat.metrics import forecast
 from jirastat.metrics.forecast import ForecastError, at_least, items_within, weeks_to_finish, within
 
@@ -103,22 +103,28 @@ def test_history_never_reaches_before_the_synced_data(run):
     assert not any("synced data" in note for note in run(items=3).meta["notes"])
 
 
-def test_history_stops_at_today(run):
-    result = run(since="2025-01-01", until="2025-06-30", items=3)
-
-    assert result.meta["history"]["until"] == at("2025-03-31")
-    assert result.meta["samples"] == GOLDEN_SAMPLES
+def test_an_until_after_today_points_to_the_deadline(run):
+    with pytest.raises(forecast.ForecastError, match="for a deadline, use --deadline 2025-06-30"):
+        run(until="2025-06-30", items=3)
 
 
-def test_a_future_until_alone_keeps_the_last_90_days(run):
-    assert run(until="2025-06-30", items=3).meta["history"] == run(items=3).meta["history"]
+def test_an_until_of_today_is_the_default_history(run):
+    assert run(until="2025-04-01", items=3).meta["history"] == run(items=3).meta["history"]
+
+
+def test_the_history_line_gives_weeks_start_spread_and_mean(run):
+    assert "history: 12 weeks from 2025-01-06, 0-2 a week, mean 0.4" in run(items=3).meta["notes"]
 
 
 def test_history_is_the_whole_weeks_of_the_window(run):
     result = run(items=3)
 
     assert result.meta["samples"] == GOLDEN_SAMPLES
-    assert result.meta["history"] == {"since": at("2025-01-06"), "until": at("2025-03-31")}
+    assert result.meta["history"] == {
+        "since": at("2025-01-06"),
+        "until": at("2025-03-31"),
+        "through": at("2025-03-30"),
+    }
     summary = result.meta["summary"][0]
     assert summary["history_weeks"] == 12
     assert summary["per_week"] == pytest.approx(5 / 12)
@@ -136,10 +142,11 @@ def test_items_default_to_the_open_issues_that_match_the_filters(run, store):
 def test_rows_give_weeks_and_finish_date_per_confidence(run):
     result = run(items=3, start="2025-04-07")
 
-    assert [r["confidence"] for r in result.rows] == list(forecast.CONFIDENCES)
-    assert list(result.rows[0]) == ["confidence", "weeks", "finish"]
+    assert [r["chance"] for r in result.rows] == list(forecast.CONFIDENCES)
+    assert list(result.rows[0]) == ["chance", "weeks", "finish"]
     for row in result.rows:
-        assert row["finish"] == at("2025-04-07") + timedelta(weeks=row["weeks"])
+        # The last day of the last week: 2 weeks from a Monday end on the second Sunday.
+        assert row["finish"] == at("2025-04-06") + timedelta(weeks=row["weeks"])
     weeks = [r["weeks"] for r in result.rows]
     assert weeks == sorted(weeks) and weeks[0] >= 2  # at most 2 resolutions in any week
 
@@ -151,11 +158,11 @@ def test_start_defaults_to_now(run):
 def test_a_deadline_adds_the_items_done_by_then_and_the_chance_of_finishing(run):
     result = run(items=3, start="2025-04-07", deadline="2025-06-02")
 
-    assert list(result.rows[0]) == ["confidence", "weeks", "finish", "by_deadline"]
+    assert list(result.rows[0]) == ["chance", "weeks", "finish", "by_deadline"]
     summary = result.meta["summary"][0]
     assert summary["deadline"] == at("2025-06-02")
     assert summary["deadline_weeks"] == 8
-    assert 0 < summary["chance"] < 1
+    assert 0 < summary["chance_all"] < 1
     by_deadline = [r["by_deadline"] for r in result.rows]
     assert by_deadline == sorted(by_deadline, reverse=True)
 
@@ -164,7 +171,19 @@ def test_a_deadline_mid_week_counts_whole_weeks_and_says_so(run):
     result = run(items=3, start="2025-04-07", deadline="2025-06-05")
 
     assert result.meta["summary"][0]["deadline_weeks"] == 8
-    assert "deadline: 8 whole weeks; the 3 days after are left out" in (result.meta["notes"])
+    assert "deadline: 8 whole weeks; the 4 days after are left out" in (result.meta["notes"])
+
+
+def test_a_deadline_counts_its_own_day(run):
+    result = run(items=3, start="2025-04-07", deadline="2025-06-01")
+
+    assert result.meta["summary"][0]["deadline_weeks"] == 8
+    assert not any(note.startswith("deadline:") for note in result.meta["notes"])
+
+
+def test_a_deadline_needs_a_whole_week(run):
+    with pytest.raises(forecast.ForecastError, match="leaves no whole week"):
+        run(items=3, start="2025-04-07", deadline="2025-04-12")
 
 
 def test_the_same_inputs_give_the_same_forecast(run):
@@ -208,12 +227,12 @@ def test_negative_items_fail(run):
 def test_a_deadline_gives_a_verdict_and_a_headline_that_leads_with_the_answer(run):
     result = run(items=3, start="2025-04-07", deadline="2025-06-02")
     summary = result.meta["summary"][0]
-    weeks = {r["confidence"]: r for r in result.rows}
+    weeks = {r["chance"]: r for r in result.rows}
 
     assert result.meta["verdict"] in ("on_track", "at_risk", "off_track")
     assert result.meta["headline"] == [
         f"{forecast.VERDICTS[result.meta['verdict']]} for 2025-06-02: "
-        f"{summary['chance'] * 100:.1f}% chance of all 3 items",
+        f"{summary['chance_all'] * 100:.1f}% chance of all 3 items",
         f"By then: 85% sure of at least {weeks[0.85]['by_deadline']} done",
         f"All 3 done: 50% by {weeks[0.5]['finish']:%Y-%m-%d}, "
         f"85% by {weeks[0.85]['finish']:%Y-%m-%d}",
@@ -257,3 +276,15 @@ def test_items_by_the_deadline_never_exceed_the_items(run):
 
     assert all(row["by_deadline"] <= 1 for row in result.rows)
     assert result.meta["headline"][1] == "By then: 85% sure of at least 1 done"
+
+
+def test_a_deadline_counts_whole_days_when_now_has_a_time_of_day(store):
+    noon = GOLDEN_NOW + timedelta(hours=12)  # Tuesday 2025-04-01 12:00
+    flt = compile_filter(build_filter(), noon)
+    result = forecast.run(
+        store, flt, Window(), lambda: noon, items=3, start=None, deadline=at("2025-04-14")
+    )
+
+    # 2025-04-01 through 2025-04-14 is exactly two weeks.
+    assert result.meta["summary"][0]["deadline_weeks"] == 2
+    assert not any(note.startswith("deadline:") for note in result.meta["notes"])

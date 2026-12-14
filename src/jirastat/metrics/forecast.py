@@ -92,8 +92,14 @@ def run(
         raise ForecastError(
             f"--deadline {deadline:%Y-%m-%d} must come after the start {start:%Y-%m-%d}"
         )
-    # The 90 days by default count back from today, even when --until is later.
+    last_day = window.through or window.until
+    if last_day is not None and last_day.date() > now.date():
+        raise ForecastError(
+            f"--until {last_day:%Y-%m-%d} is after today: it ends the history the forecast "
+            f"learns from; for a deadline, use --deadline {last_day:%Y-%m-%d}"
+        )
     if window.until is not None and window.until > now:
+        # --until today: the history still ends now.
         window = replace(window, until=now, through=None)
     recent = last_days(window, now)
     assert recent.since is not None and recent.until is not None
@@ -110,8 +116,16 @@ def run(
 
     meta = base_meta(flt, window, "resolved", None)
     meta["window"] = None
-    meta["history"] = {"since": history.since, "until": history.until}
+    meta["history"] = {
+        "since": history.since,
+        "until": history.until,
+        "through": history.until - timedelta(days=1),
+    }
     meta["samples"] = samples
+    meta["notes"].append(
+        f"history: {len(samples)} weeks from {history.since:%Y-%m-%d}, "
+        f"{min(samples)}-{max(samples)} a week, mean {statistics.fmean(samples):.1f}"
+    )
     if clamped:
         meta["notes"].append(f"history starts with the synced data, {history.since:%Y-%m-%d}")
     meta["trials"], meta["seed"] = TRIALS, SEED
@@ -126,8 +140,9 @@ def run(
     rows = []
     for confidence in CONFIDENCES:
         needed = within(weeks, confidence)
-        finish = None if needed is None else start + timedelta(weeks=needed)
-        rows.append({"confidence": confidence, "weeks": needed, "finish": finish})
+        # The last day of the last week, so "by" a date includes that day.
+        finish = None if needed is None else start + timedelta(weeks=needed, days=-1)
+        rows.append({"chance": confidence, "weeks": needed, "finish": finish})
 
     summary = {
         "items": items,
@@ -136,8 +151,14 @@ def run(
         "per_week": statistics.fmean(samples),
     }
     if deadline is not None:
-        days = (deadline - start).days
+        # The deadline day itself counts, as a finish date does.
+        days = (deadline.date() - start.date()).days + 1
         deadline_weeks = days // 7
+        if deadline_weeks < 1:
+            raise ForecastError(
+                f"--deadline {deadline:%Y-%m-%d} leaves no whole week after the start, "
+                f"{start:%Y-%m-%d}"
+            )
         if days % 7:
             meta["notes"].append(
                 f"deadline: {deadline_weeks} whole weeks; the {days % 7} days after are left out"
@@ -149,11 +170,11 @@ def run(
         summary |= {
             "deadline": deadline,
             "deadline_weeks": deadline_weeks,
-            "chance": finished / TRIALS,
+            "chance_all": finished / TRIALS,
         }
-    meta["headline"] = _headline(items, rows, deadline, summary.get("chance"))
+    meta["headline"] = _headline(items, rows, deadline, summary.get("chance_all"))
     if deadline is not None:
-        meta["verdict"] = verdict(summary["chance"])
+        meta["verdict"] = verdict(summary["chance_all"])
     meta["summary"] = [summary]
     meta["items"] = meta["counts"]["items"] = items
     meta["notes"].append(SCOPE_NOTE)
@@ -164,7 +185,7 @@ def _headline(
     items: int, rows: list[dict], deadline: datetime | None, chance: float | None
 ) -> list[str]:
     """The answer in words, before the table: the deadline verdict, then the finish dates."""
-    by_confidence = {row["confidence"]: row for row in rows}
+    by_confidence = {row["chance"]: row for row in rows}
     lines = []
     if deadline is not None and chance is not None:
         label = f"{VERDICTS[verdict(chance)]} for {deadline:%Y-%m-%d}"

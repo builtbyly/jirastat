@@ -56,7 +56,7 @@ Tests: `test_json_flag_matches_format_json` (ghstat); the `--format` tests in `t
 
 **Profiles and defaults cut typing.** The config holds a default scope or profile, so the bare command works. A `config` command, or `init` output, shows what was resolved.
 
-**The default window is the data you have, with one difference.** ghstat starts where its synced data starts. jirastat syncs a project's whole history, years of it, so its default is the last 90 days. In both, an earlier `--since` prints `warning: --since X is before the synced data, which starts Y`, and a per-week history leaves out weeks before the synced data and after today. Why: a week that was never synced, or has not happened yet, would count as a week with nothing done.
+**The default window is the data you have, with one difference.** ghstat starts where its synced data starts. jirastat syncs a project's whole history, years of it, so its default is the last 90 days. In both, an earlier `--since` prints `warning: --since X is before the synced data, which starts Y`, and a per-week history leaves out weeks before the synced data. A forecast refuses an `--until` after today and names its deadline flag instead. Why: a week that was never synced, or has not happened yet, would count as a week with nothing done.
 
 **A window can close.** `--until` takes the same forms as `--since` and counts through the end of that day; the title then names both ends: `2026-08-09 to 2026-12-09`. Why: a number quoted in a planning post has to reproduce later.
 

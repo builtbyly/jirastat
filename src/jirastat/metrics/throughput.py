@@ -1,4 +1,6 @@
 import statistics
+from dataclasses import replace
+from datetime import datetime, timedelta
 from itertools import groupby
 
 from jirastat.clock import Clock
@@ -24,8 +26,9 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
     """Resolved issues per ISO week (or month), empty buckets included, with variation stats.
     Grouping by week or month picks the bucket; any other grouping adds one series per group."""
     now = clock()
-    window = last_days(window, now)
     bucket = group_by if group_by in BUCKETS else "week"
+    asked = last_days(window, now)
+    window = _whole_buckets(asked, bucket)
     series = None if group_by in BUCKETS else group_by
     fmt, step = BUCKETS[bucket]
     selection = select(
@@ -63,6 +66,10 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
         _variation(series, key, bucket, [r["issues"] for r in group])
         for key, group in groupby(rows, key=lambda r: r.get(series))
     ]
+    if window.until <= window.since:
+        meta["notes"].append(f"no whole {bucket} in the window; widen --since")
+    elif (window.since, window.until) != (asked.since, asked.until):
+        meta["notes"].append(f"partial {bucket}s at either end left out")
     meta["notes"] += multi_group_notes(store, selection, series)
     return Result(rows, meta)
 
@@ -80,3 +87,27 @@ def _variation(series: str | None, key: str | None, bucket: str, counts: list[in
         "cv": stdev / mean if stdev is not None and mean else None,
     }
     return {series: key, **stats} if series else stats
+
+
+def _whole_buckets(window: Window, bucket: str) -> Window:
+    """The window cut to the whole weeks or months inside it: a partial bucket at either
+    end would read as a slow week or month."""
+    assert window.since is not None and window.until is not None
+    since = _bucket_start(window.since, bucket)
+    if since < window.since:
+        since = _next_bucket(since, bucket)
+    until = max(_bucket_start(window.until, bucket), since)
+    return replace(window, since=since, until=until, through=until - timedelta(days=1))
+
+
+def _bucket_start(moment: datetime, bucket: str) -> datetime:
+    day = moment.replace(hour=0, minute=0, second=0, microsecond=0)
+    if bucket == "month":
+        return day.replace(day=1)
+    return day - timedelta(days=day.weekday())
+
+
+def _next_bucket(start: datetime, bucket: str) -> datetime:
+    if bucket == "month":
+        return (start + timedelta(days=32)).replace(day=1)
+    return start + timedelta(weeks=1)

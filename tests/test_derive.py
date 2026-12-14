@@ -243,3 +243,19 @@ def test_sync_keeps_derived_tables_in_step_with_scope(tmp_path):
 
     assert "ABC-3" not in keys
     assert orphans == 0
+
+
+def test_status_names_jira_sends_html_escaped_read_plain(tmp_path):
+    # Jira sends some status names escaped: "Discovery &amp; Validation".
+    issue = make_issue("XYZ-3", "2025-01-01", transitions=[("2025-01-02", "To Do", "In Progress")])
+    escaped = "Discovery &amp; Validation"
+    issue.json["fields"]["status"]["name"] = escaped
+    issue.histories[0]["items"][0]["toString"] = escaped
+    with build_store(tmp_path / "s.duckdb", [issue]) as store:
+        status = store.scalar("SELECT status FROM issues")
+        moved_to = store.scalar("SELECT to_status FROM transitions")
+        derive.ensure_current(store, {"Discovery & Validation": "queue"})
+        stage = store.scalar("SELECT stage FROM issues")
+
+    assert status == moved_to == "Discovery & Validation"
+    assert stage == "queue"

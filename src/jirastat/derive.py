@@ -3,7 +3,7 @@ import json
 
 from jirastat.store import DERIVED_ISSUE_TABLES, Store
 
-DERIVE_VERSION = 1
+DERIVE_VERSION = 2
 
 CATEGORY_STAGES = {"new": "queue", "indeterminate": "active", "done": "done"}
 FALLBACK_STAGE = "queue"
@@ -14,12 +14,19 @@ DERIVE_SQL = [
     CREATE OR REPLACE TEMP MACRO days_between(a, b) AS
         date_diff('microsecond', a, b) / 86400000000.0
     """,
+    # Jira sends some names HTML-escaped, such as "Discovery &amp; Validation". &amp; goes
+    # last, so "&amp;lt;" reads "&lt;" as typed.
+    """
+    CREATE OR REPLACE TEMP MACRO plain(s) AS replace(replace(replace(replace(replace(
+        s, '&lt;', '<'), '&gt;', '>'), '&quot;', '"'), '&#39;', ''''), '&amp;', '&')
+    """,
     f"""
     CREATE OR REPLACE TEMP MACRO stage_of(sid, sname) AS coalesce(
         (SELECT o.stage FROM stage_overrides o WHERE o.name = lower(sname)),
         CASE coalesce(
             (SELECT s.category_key FROM statuses s WHERE s.status_id = sid),
-            (SELECT any_value(s.category_key) FROM statuses s WHERE lower(s.name) = lower(sname))
+            (SELECT any_value(s.category_key) FROM statuses s
+                WHERE lower(plain(s.name)) = lower(sname))
         )
             {" ".join(f"WHEN '{k}' THEN '{v}'" for k, v in CATEGORY_STAGES.items())}
             ELSE '{FALLBACK_STAGE}'
@@ -34,8 +41,8 @@ DERIVE_SQL = [
         json->>'$.fields.issuetype.name' AS type,
         json->>'$.fields.summary' AS summary,
         json->>'$.fields.status.id' AS status_id,
-        json->>'$.fields.status.name' AS status,
-        stage_of(json->>'$.fields.status.id', json->>'$.fields.status.name') AS stage,
+        plain(json->>'$.fields.status.name') AS status,
+        stage_of(json->>'$.fields.status.id', plain(json->>'$.fields.status.name')) AS stage,
         json->>'$.fields.assignee.displayName' AS assignee,
         CASE WHEN json->>'$.fields.parent.fields.issuetype.name' = 'Epic'
             THEN json->>'$.fields.parent.key' END AS epic,
@@ -57,9 +64,9 @@ DERIVE_SQL = [
         item->>'field',
         item->>'fieldId',
         item->>'from',
-        item->>'fromString',
+        plain(item->>'fromString'),
         item->>'to',
-        item->>'toString',
+        plain(item->>'toString'),
         c.json->'author'->>'displayName'
     FROM raw_changelogs c, unnest(json_extract(c.json, '$.items[*]')) AS t(item)
     """,

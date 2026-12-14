@@ -92,27 +92,30 @@ FORECAST = """\
 
   jirastat forecast --items 23 --deadline 2027-03-21
 
-replays history: each simulated week draws the issues
-resolved in one past week, at random. 10,000 futures
-run with a fixed seed, so reruns agree.
+The forecast replays history: each simulated week draws
+the issues resolved in one past week, at random. 10,000
+futures run with a fixed seed, so reruns agree.
 
-  [bold]confidence%[/bold]   futures that finish within the weeks
-                shown: 85% with 9 weeks means 85 of 100
-                futures were done within 9 weeks
+  [bold]chance%[/bold]       share of the futures done within the
+                weeks shown: 85% with 9 weeks means 85
+                of 100 futures were done within 9 weeks
   [bold]by deadline[/bold]   items done by the deadline in that
                 share of futures
-  [bold]chance%[/bold]       futures that finish every item by
+  [bold]all done%[/bold]     futures that finish every item by
                 the deadline
 
 The first lines answer in words. With --deadline the
-verdict is [bold]On track[/bold] at a chance of 85% or more,
+verdict follows all done%: [bold]On track[/bold] at 85% or more,
 [bold]At risk[/bold] from 50% and [bold]Off track[/bold] below 50%.
 
 [bold]Good to know[/bold]
 
   • History is the whole weeks in --since and --until,
     the last 90 days by default, never before the
-    synced data. Under 8 weeks it is rough.
+    synced data. Under 8 weeks it is rough. The
+    history: note gives its slowest and busiest week.
+  • An --until after today is an error: those weeks
+    have not happened. A deadline goes in --deadline.
   • The filters pick both the history and, without
     --items, the open issues to finish.
   • It assumes the team keeps its pace and no new work

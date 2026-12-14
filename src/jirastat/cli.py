@@ -271,7 +271,8 @@ Examples
     ),
     "throughput": (
         "Issues resolved per week.",
-        """Issues resolved per ISO week, with how much it varies.
+        """Issues resolved per ISO week, with how much it varies. Only whole
+weeks (or months) count: a partial one at either end is left out.
 
 \b
 Examples
@@ -685,10 +686,10 @@ for _name, (_metric, _, _view) in METRICS.items():
     _short, _help, _windowed = METRIC_HELP[_name]
     app.command(_name, help=_help, short_help=_short)(_metric_command(_metric, _view, _windowed))
 
-FORECAST_TERMS = [("confidence%", "futures that finish within these weeks")]
+FORECAST_TERMS = [("chance%", "share of 10,000 futures done in these weeks")]
 DEADLINE_TERMS = [
     ("by deadline", "items done by then in that share of futures"),
-    ("chance%", "futures that finish every item by then"),
+    ("all done%", "futures that finish every item by then"),
 ]
 
 
@@ -696,7 +697,7 @@ def _forecast_view(deadline: bool) -> output.View:
     terms = FORECAST_TERMS + (DEADLINE_TERMS if deadline else [])
     return output.View(
         "Forecast",
-        "weeks, {items} items, resolved {history[since]:%Y-%m-%d} → {history[until]:%Y-%m-%d}",
+        "weeks, {items} items, resolved {history[since]:%Y-%m-%d} → {history[through]:%Y-%m-%d}",
         summary_title="Inputs",
         legend=_legend(terms, "forecast", ("forecast", "metrics")),
     )
@@ -760,6 +761,15 @@ def forecast_command(
       jirastat forecast --items 46 --deadline 2027-03-21
       jirastat forecast --items 46 --start 2027-01-11
       jirastat forecast --since 2026-08-09     longer history
+
+    \b
+    The history and the forecast sit on either side of today:
+    ─────── past ────────── today ────────── future ──────▶
+    --since ······· --until   │   --start ······ --deadline
+    the weeks it learns from  │   the weeks it plays out
+
+    \b
+    How it works: jirastat help forecast.
     """
     with _reported_errors():
         fmt = _output_format(fmt, as_json)

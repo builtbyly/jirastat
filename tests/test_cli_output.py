@@ -283,7 +283,7 @@ def test_the_aging_reference_note_fits_80_columns_with_large_numbers():
         (["cycle"], "Cycle time (calendar days, resolved 2025-01-01 → 2025-04-01)"),
         (
             ["throughput", "--group-by", "month"],
-            "Throughput (issues per month, resolved 2025-01-01 → 2025-04-01)",
+            "Throughput (issues per month, resolved 2025-01-01 → 2025-03-31)",
         ),
         (["aging"], "Aging (calendar days since first active)"),
         (["rework", "--by", "created"], "Reworked issues (created 2025-01-01 → 2025-04-01)"),
@@ -292,7 +292,7 @@ def test_the_aging_reference_note_fits_80_columns_with_large_numbers():
         (["issues", "--since", "2025-03-15"], "Issues (calendar days, resolved since 2025-03-15)"),
         (
             ["forecast", "--items", "3"],
-            "Forecast (weeks, 3 items, resolved 2025-01-06 → 2025-03-31)",
+            "Forecast (weeks, 3 items, resolved 2025-01-06 → 2025-03-30)",
         ),
     ],
 )
@@ -376,7 +376,7 @@ def test_single_row_summaries_print_as_key_value_tables(cli, golden_env):
 
     assert ["key", "value"] in rework
     assert ["share%", "60.0"] in rework and ["back-transitions", "2"] in rework
-    assert ["weeks", "14"] in throughput and ["total", "5"] in throughput
+    assert ["weeks", "12"] in throughput and ["total", "5"] in throughput
     assert ["type", "issues", "reworked", "share%", "reopens", "back-transitions"] in by_type
     assert ["Story", "3", "2", "66.7", "0", "2"] in by_type
 
@@ -426,14 +426,16 @@ def test_a_numeric_column_with_only_missing_values_stays_right_aligned(cli, gold
 FORECAST = ["forecast", "--items", "3", "--start", "2025-04-07", "--deadline", "2025-06-02"]
 
 
-def test_forecast_lists_confidence_weeks_finish_and_items_by_the_deadline(cli, golden_env):
+def test_forecast_lists_chance_weeks_finish_and_items_by_the_deadline(cli, golden_env):
     lines = table_lines(cli, *FORECAST)
     data = json_output(cli(*FORECAST, "--json"))["data"]
 
-    assert cells(lines, "confidence%") == ["confidence%", "weeks", "finish", "by", "deadline"]
+    assert cells(lines, "chance%") == ["chance%", "weeks", "finish", "by", "deadline"]
     assert cells(lines, "85.0")[0] == "85.0"
-    assert [row["confidence"] for row in data] == [0.5, 0.7, 0.85, 0.95]
-    assert "chance%" in "\n".join(lines)
+    assert [row["chance"] for row in data] == [0.5, 0.7, 0.85, 0.95]
+    text = "\n".join(lines)
+    assert text.count("all done%") == 2  # the summary row and its legend line
+    assert sum(line.startswith("chance%  ") for line in lines) == 1
 
 
 def test_forecast_json_carries_the_history_it_drew_from(cli, golden_env):
@@ -448,7 +450,7 @@ def test_forecast_ends_with_its_legend_and_the_glossary(cli, golden_env):
     lines = table_lines(cli, *FORECAST)
 
     assert lines[-7] == "assumes no new work joins the items; scope usually grows"
-    assert lines[-6].startswith("confidence%  ")
+    assert lines[-6].startswith("chance%  ")
     assert lines[-3:] == [
         "",
         "How to use: jirastat forecast help",
@@ -483,8 +485,8 @@ def test_forecast_csv_prints_the_headline_on_stderr(cli, golden_env):
 def test_forecast_explains_the_deadline_columns_only_when_there_is_a_deadline(cli, golden_env):
     lines = table_lines(cli, "forecast", "--items", "3")
 
-    assert lines[-4].startswith("confidence%  ")
-    assert not any(line.startswith(("by deadline  ", "chance%  ")) for line in lines)
+    assert lines[-4].startswith("chance%  ")
+    assert not any(line.startswith(("by deadline  ", "all done%  ")) for line in lines)
 
 
 def test_forecast_rejects_a_date_it_cannot_read(cli, golden_env):
@@ -610,3 +612,10 @@ def test_the_title_shows_the_last_day_an_until_date_counts(cli, golden_env):
     result = cli("issues", "--since", "2025-02-01", "--until", "2025-02-11")
 
     assert "resolved 2025-02-01 → 2025-02-11" in result.stdout
+
+
+def test_forecast_help_draws_the_history_and_the_future_around_today(cli):
+    text = cli("forecast", "--help", env={"COLUMNS": "80"}).stdout
+
+    assert "--since ······· --until   │   --start ······ --deadline" in text
+    assert "the weeks it learns from  │   the weeks it plays out" in text

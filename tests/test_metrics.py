@@ -296,11 +296,11 @@ def test_issues_relative_window_bounds_use_the_injected_clock(run):
 
 
 # throughput -------------------------------------------------------------------------------
-# The default window holds ISO weeks 2025-W01..W14. ABC-2 was resolved in W04, ABC-1 and
-# ABC-3 in W07, ABC-4 and ABC-5 in W11.
+# The default window, Wednesday 2025-01-01 to Tuesday 2025-04-01, holds the whole ISO weeks
+# 2025-W02..W13. ABC-2 was resolved in W04, ABC-1 and ABC-3 in W07, ABC-4 and ABC-5 in W11.
 
-WEEKS = [f"2025-W{n:02d}" for n in range(1, 15)]
-WEEKLY_STDEV = math.sqrt(101 / 182)
+WEEKS = [f"2025-W{n:02d}" for n in range(2, 14)]
+WEEKLY_STDEV = math.sqrt(83 / 132)
 
 
 def test_throughput_counts_every_week_including_empty_ones(run):
@@ -315,19 +315,50 @@ def test_throughput_counts_every_week_including_empty_ones(run):
     }
 
 
+def test_throughput_leaves_out_partial_weeks_at_either_end(run):
+    result = run(throughput.run)
+
+    assert result.meta["window"] == {
+        "since": at("2025-01-06"),
+        "until": at("2025-03-31"),
+        "through": at("2025-03-30"),
+    }
+    assert "partial weeks at either end left out" in result.meta["notes"]
+    whole = run(throughput.run, since="2025-01-06", until="2025-03-30")
+    assert whole.meta["window"] == result.meta["window"]
+    assert not any("partial" in note for note in whole.meta["notes"])
+
+
+def test_throughput_leaves_out_partial_months_at_either_end(run):
+    result = run(throughput.run, group_by="month", since="2025-01-15", until="2025-03-31")
+
+    assert [r["month"] for r in result.rows] == ["2025-02", "2025-03"]
+    assert "partial months at either end left out" in result.meta["notes"]
+    trimmed = run(throughput.run, group_by="month", since="2025-01-15", until="2025-03-15")
+    assert [r["month"] for r in trimmed.rows] == ["2025-02"]
+    assert "partial months at either end left out" in trimmed.meta["notes"]
+
+
+def test_throughput_without_a_whole_week_says_to_widen_the_window(run):
+    result = run(throughput.run, since="2025-01-07", until="2025-01-10")
+
+    assert result.rows == []
+    assert "no whole week in the window; widen --since" in result.meta["notes"]
+
+
 def test_throughput_variation_statistics(run):
     result = run(throughput.run)
 
     assert result.meta["summary"] == [
         approx_row(
             {
-                "weeks": 14,
+                "weeks": 12,
                 "total": 5,
-                "mean": 5 / 14,
+                "mean": 5 / 12,
                 "stdev": WEEKLY_STDEV,
                 "min": 0,
                 "max": 2,
-                "cv": WEEKLY_STDEV / (5 / 14),
+                "cv": WEEKLY_STDEV / (5 / 12),
             }
         )
     ]
@@ -337,7 +368,7 @@ def test_throughput_variation_statistics(run):
 def test_throughput_group_by_type_gives_each_type_every_week(run):
     result = run(throughput.run, group_by="type")
 
-    assert len(result.rows) == 3 * 14
+    assert len(result.rows) == 3 * 12
     story = {r["week"]: r["issues"] for r in result.rows if r["type"] == "Story"}
     assert (story["2025-W04"], story["2025-W11"], sum(story.values())) == (1, 2, 3)
     totals = {s["type"]: s["total"] for s in result.meta["summary"]}
@@ -359,7 +390,7 @@ def test_throughput_group_by_month_switches_to_monthly_buckets(run):
 def test_throughput_with_no_matching_issues_still_lists_the_weeks(run):
     result = run(throughput.run, where="reopens > 5")
 
-    assert [r["issues"] for r in result.rows] == [0] * 14
+    assert [r["issues"] for r in result.rows] == [0] * 12
     assert result.meta["summary"][0]["cv"] is None
 
 

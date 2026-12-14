@@ -150,7 +150,7 @@ Terms: jirastat help stages · metrics
 
 ### throughput
 
-Resolved issues per ISO week across the window (the `issues` column), empty weeks included, with the mean, standard deviation, minimum, maximum and coefficient of variation of the weekly counts. `--group-by month` counts per calendar month instead; any other grouping gives one series per group.
+Resolved issues per ISO week across the window (the `issues` column), empty weeks included and partial weeks at either end left out, with the mean, standard deviation, minimum, maximum and coefficient of variation of the weekly counts. `--group-by month` counts per whole calendar month instead; any other grouping gives one series per group.
 
 ```sh
 jirastat throughput --since -180d
@@ -226,12 +226,12 @@ jirastat forecast --items 46 --start 2027-01-11 --deadline 2027-03-21
 The first lines answer in words. With a deadline the first one starts with a verdict, in bold: **On track** when the chance of finishing every item by then is 85% or more, **At risk** from 50%, **Off track** below 50%:
 
 ```
-Off track for 2027-03-21: 0.1% chance of finishing all 23 items
+Off track for 2027-03-21: 0.1% chance of all 23 items
 By then: 85% sure of at least 10 done
-All 23 done: 50% by 2027-05-10, 85% by 2027-05-24
+All 23 done: 50% by 2027-05-09, 85% by 2027-05-23
 ```
 
-The table below lists, for 50, 70, 85 and 95% confidence, the weeks the items take and the finish date. With `--deadline` it adds the items done by then and, under the table, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. Weeks before the synced data or after today stay out of it. The forecast assumes the team keeps its pace and that no new work joins the items. It does not model holidays or scope growth, so leave room for both. `jirastat help metrics` explains the numbers.
+Each row of the table reads as a chance: an 85% `chance%` row gives the weeks and the finish date by which 85% of the simulated futures are done, for 50, 70, 85 and 95%. The finish date is the last day of the last week, and a deadline counts its own day. With `--deadline` it adds the items done by then and, under the table, `all done%`, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. Weeks before the synced data stay out of it, and an `--until` after today is an error that suggests `--deadline`, since those weeks have not happened. A `history:` note gives the weeks, the slowest and busiest week and the mean: check it before you trust the table, because in a 12-week history one busy week shows up in about one draw in twelve. The forecast assumes the team keeps its pace and that no new work joins the items. It does not model holidays or scope growth, so leave room for both. `jirastat help metrics` explains the numbers.
 
 ### fields
 
@@ -313,6 +313,15 @@ uv run ruff check .
 ```
 
 The tests use synthetic Jira payloads and mock HTTP with respx; none of them calls a real Jira site. `tests/test_no_company_data.py` fails if a tracked file contains an `atlassian.net` host other than `example.atlassian.net` or a numbered custom field ID.
+
+More for contributors:
+
+- [docs/architecture.md](docs/architecture.md): how data flows from Jira to a table, and where to make common changes.
+- [docs/testing.md](docs/testing.md): the fake Jira, the golden dataset, and which output rules are tests.
+- [docs/forecasting.md](docs/forecasting.md): how the forecast works and how to read it.
+- [docs/cli-conventions.md](docs/cli-conventions.md): output, help and flag rules shared with ghstat.
+- [docs/design.md](docs/design.md): the v1 plan and every later change to it.
+- [AGENTS.md](AGENTS.md): which document to update with which change.
 
 ## Roadmap
 

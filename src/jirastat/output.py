@@ -47,14 +47,14 @@ TABLE_HEADERS = {
     "p85_days": "p85",
     "total_days": "total",
     "share": "share%",
-    "confidence": "confidence%",
+    "chance": "chance%",
     "by_deadline": "by deadline",
     "per_week": "per week",
     "history_weeks": "history weeks",
     "deadline_weeks": "weeks to deadline",
-    "chance": "chance%",
+    "chance_all": "all done%",
 }
-PERCENT = frozenset({"flow_efficiency", "share", "confidence", "chance"})
+PERCENT = frozenset({"flow_efficiency", "share", "chance", "chance_all"})
 SMALL_N = 5
 SMALL_N_NOTE = f"dim: under {SMALL_N} issues; percentiles rest on one or two"
 FLEX_MIN_WIDTH = 12
