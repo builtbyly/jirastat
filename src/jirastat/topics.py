@@ -45,6 +45,18 @@ Rules
   - Percentiles interpolate linearly, so p85 can fall between two issues.
   - Windowed commands count an issue when it was resolved in the window,
     the last 90 days unless --since/--until say otherwise. --by changes the date.
+
+Forecast
+  `forecast` replays history: each simulated week draws the resolved count of
+  one past week at random, 10,000 times, with a fixed seed so reruns agree.
+  - History is the whole ISO weeks in the window, the last 90 days by default.
+    The filters pick both the history and, without --items, the open issues
+    to finish. Under 8 weeks of history the forecast is rough.
+  - confidence 85% with 9 weeks: 85% of the futures finished within 9 weeks.
+    With --deadline, by deadline is the items done by then in that share of
+    futures, and chance is the share that finished every item.
+  - It assumes the team works as it did and no new work joins the items.
+    Holidays and scope growth are not modelled; leave room for both.
 """
 
 TOPICS = {"stages": STAGES, "metrics": METRICS}

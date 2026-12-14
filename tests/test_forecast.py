@@ -1,0 +1,188 @@
+"""Forecast: the simulation by hand-checkable cases, then the golden dataset end to end."""
+
+import random
+from datetime import timedelta
+
+import pytest
+
+from jirastat.filters.compile import compile_filter
+from jirastat.filters.options import build_filter, build_window
+from jirastat.metrics import forecast
+from jirastat.metrics.forecast import ForecastError, at_least, items_within, weeks_to_finish, within
+
+from fixtures import GOLDEN_NOW, at, build_store
+
+# Whole ISO weeks in the default history window (2025-01-01 to 2025-04-01):
+# 2025-01-06 to 2025-03-31, weeks W02 to W13, with resolutions in W04 (1), W07 (2), W11 (2).
+GOLDEN_SAMPLES = [0, 0, 1, 0, 0, 2, 0, 0, 0, 2, 0, 0]
+
+
+def test_constant_throughput_finishes_in_exactly_items_over_rate_weeks():
+    weeks = weeks_to_finish([2], items=10, trials=50, rng=random.Random(1))
+
+    assert weeks == [5] * 50
+
+
+def test_a_partial_last_week_counts_as_a_whole_week():
+    assert weeks_to_finish([3], items=10, trials=5, rng=random.Random(1)) == [4] * 5
+
+
+def test_nothing_left_needs_no_weeks():
+    assert weeks_to_finish([2], items=0, trials=3, rng=random.Random(1)) == [0, 0, 0]
+
+
+def test_items_within_sums_one_draw_per_week():
+    assert items_within([2], weeks=3, trials=4, rng=random.Random(1)) == [6] * 4
+
+
+def test_within_takes_the_weeks_that_enough_futures_finish_in():
+    weeks = list(range(1, 11))  # ten futures finishing in 1..10 weeks
+
+    assert within(weeks, 0.5) == 5
+    assert within(weeks, 0.85) == 9
+    assert within(weeks, 0.95) == 10
+
+
+def test_at_least_takes_the_items_that_enough_futures_reach():
+    items = list(range(1, 11))  # ten futures finishing 1..10 items
+
+    assert at_least(items, 0.5) == 6
+    assert at_least(items, 0.85) == 2
+    assert at_least(items, 0.95) == 1
+
+
+def test_futures_that_never_finish_have_no_weeks():
+    assert within([3, 4, None, None], 0.5) == 4
+    assert within([3, 4, None, None], 0.85) is None
+
+
+def test_higher_confidence_never_promises_sooner_or_more():
+    rng = random.Random(7)
+    weeks = sorted(weeks_to_finish([0, 1, 3, 6], items=40, trials=2000, rng=rng))
+    items = sorted(items_within([0, 1, 3, 6], weeks=8, trials=2000, rng=rng))
+
+    assert [within(weeks, c) for c in forecast.CONFIDENCES] == sorted(
+        within(weeks, c) for c in forecast.CONFIDENCES
+    )
+    assert [at_least(items, c) for c in forecast.CONFIDENCES] == sorted(
+        (at_least(items, c) for c in forecast.CONFIDENCES), reverse=True
+    )
+
+
+@pytest.fixture(scope="module")
+def store(tmp_path_factory):
+    s = build_store(tmp_path_factory.mktemp("forecast") / "team.duckdb")
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def run(store):
+    def run_forecast(*, since=None, until=None, items=None, start=None, deadline=None, **filters):
+        flt = compile_filter(build_filter(**filters), GOLDEN_NOW)
+        window = build_window(since, until, None, GOLDEN_NOW)
+        return forecast.run(
+            store,
+            flt,
+            window,
+            lambda: GOLDEN_NOW,
+            items=items,
+            start=start and at(start),
+            deadline=deadline and at(deadline),
+        )
+
+    return run_forecast
+
+
+def test_history_is_the_whole_weeks_of_the_window(run):
+    result = run(items=3)
+
+    assert result.meta["samples"] == GOLDEN_SAMPLES
+    assert result.meta["history"] == {"since": at("2025-01-06"), "until": at("2025-03-31")}
+    summary = result.meta["summary"][0]
+    assert summary["history_weeks"] == 12
+    assert summary["per_week"] == pytest.approx(5 / 12)
+
+
+def test_items_default_to_the_open_issues_that_match_the_filters(run, store):
+    open_issues = store.scalar("SELECT count(*) FROM issues WHERE resolved IS NULL")
+
+    result = run()
+
+    assert result.meta["summary"][0]["items"] == open_issues
+    assert f"{open_issues} items: open issues matching the filters" in result.meta["notes"]
+
+
+def test_rows_give_weeks_and_finish_date_per_confidence(run):
+    result = run(items=3, start="2025-04-07")
+
+    assert [r["confidence"] for r in result.rows] == list(forecast.CONFIDENCES)
+    assert list(result.rows[0]) == ["confidence", "weeks", "finish"]
+    for row in result.rows:
+        assert row["finish"] == at("2025-04-07") + timedelta(weeks=row["weeks"])
+    weeks = [r["weeks"] for r in result.rows]
+    assert weeks == sorted(weeks) and weeks[0] >= 2  # at most 2 resolutions in any week
+
+
+def test_start_defaults_to_now(run):
+    assert run(items=3).meta["summary"][0]["start"] == GOLDEN_NOW
+
+
+def test_a_deadline_adds_the_items_done_by_then_and_the_chance_of_finishing(run):
+    result = run(items=3, start="2025-04-07", deadline="2025-06-02")
+
+    assert list(result.rows[0]) == ["confidence", "weeks", "finish", "by_deadline"]
+    summary = result.meta["summary"][0]
+    assert summary["deadline"] == at("2025-06-02")
+    assert summary["deadline_weeks"] == 8
+    assert 0 < summary["chance"] < 1
+    by_deadline = [r["by_deadline"] for r in result.rows]
+    assert by_deadline == sorted(by_deadline, reverse=True)
+
+
+def test_a_deadline_mid_week_counts_whole_weeks_and_says_so(run):
+    result = run(items=3, start="2025-04-07", deadline="2025-06-05")
+
+    assert result.meta["summary"][0]["deadline_weeks"] == 8
+    assert (
+        "deadline: 8 whole weeks from the start; the 3 days after are left out"
+        in (result.meta["notes"])
+    )
+
+
+def test_the_same_inputs_give_the_same_forecast(run):
+    assert run(items=3).rows == run(items=3).rows
+
+
+def test_every_forecast_says_it_assumes_no_new_work(run):
+    assert forecast.SCOPE_NOTE in run(items=3).meta["notes"]
+
+
+def test_short_history_is_flagged(run):
+    result = run(items=3, since="2025-02-03")
+
+    assert result.meta["summary"][0]["history_weeks"] == 8
+    assert forecast.SCOPE_NOTE in result.meta["notes"]
+    assert not any("rough" in n for n in result.meta["notes"])
+    short = run(items=3, since="2025-02-10")
+    assert "only 7 weeks of history; treat the forecast as rough" in short.meta["notes"]
+
+
+def test_history_without_resolutions_fails_with_the_fix(run):
+    with pytest.raises(ForecastError, match="no issues resolved .* widen --since"):
+        run(items=3, since="2025-03-17")
+
+
+def test_a_window_without_a_whole_week_fails(run):
+    with pytest.raises(ForecastError, match="no whole week"):
+        run(items=3, since="2025-03-26")
+
+
+def test_a_deadline_before_the_start_fails(run):
+    with pytest.raises(ForecastError, match="--deadline .* after the start"):
+        run(items=3, start="2025-04-07", deadline="2025-04-01")
+
+
+def test_negative_items_fail(run):
+    with pytest.raises(ForecastError, match="--items"):
+        run(items=-1)

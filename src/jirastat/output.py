@@ -45,8 +45,14 @@ TABLE_HEADERS = {
     "p85_days": "p85",
     "total_days": "total",
     "share": "share%",
+    "confidence": "confidence%",
+    "by_deadline": "by deadline",
+    "per_week": "per week",
+    "history_weeks": "history weeks",
+    "deadline_weeks": "weeks to deadline",
+    "chance": "chance%",
 }
-PERCENT = frozenset({"flow_efficiency", "share"})
+PERCENT = frozenset({"flow_efficiency", "share", "confidence", "chance"})
 FLEX_MIN_WIDTH = 12
 FALLBACK_TERMINAL_SIZE = (160, 24)
 

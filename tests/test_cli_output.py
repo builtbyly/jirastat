@@ -19,6 +19,7 @@ ALL_COMMANDS = [
     "rework",
     "status-time",
     "issues",
+    "forecast",
     "fields",
 ]
 METRIC_COMMANDS = ["cycle", "throughput", "aging", "rework", "status-time", "issues"]
@@ -229,6 +230,8 @@ TABLE_COMMANDS = [
     ["status-time", "--group-by", "type"],
     ["issues"],
     ["issues", "--group-by", "label"],
+    ["forecast"],
+    ["forecast", "--items", "3", "--start", "2025-04-07", "--deadline", "2025-06-05"],
     ["fields"],
 ]
 
@@ -281,6 +284,10 @@ def test_the_aging_reference_note_fits_80_columns_with_large_numbers():
         (["status-time"], "Time in status (calendar days, resolved 2025-01-01 → 2025-04-01)"),
         (["issues"], "Issues (calendar days)"),
         (["issues", "--since", "2025-03-15"], "Issues (calendar days, resolved since 2025-03-15)"),
+        (
+            ["forecast", "--items", "3"],
+            "Forecast (weeks to finish 3 items, history resolved 2025-01-06 → 2025-03-31)",
+        ),
     ],
 )
 def test_each_table_has_a_title_naming_what_the_unit_and_the_window(
@@ -408,3 +415,50 @@ def test_a_numeric_column_with_only_missing_values_stays_right_aligned(cli, gold
     end = header.index(" cycle ") + len(" cycle")
     row = next(line for line in lines if f" {rows[0]['key']} " in line)
     assert row[end - 1] == "-"
+
+
+FORECAST = ["forecast", "--items", "3", "--start", "2025-04-07", "--deadline", "2025-06-02"]
+
+
+def test_forecast_lists_confidence_weeks_finish_and_items_by_the_deadline(cli, golden_env):
+    lines = table_lines(cli, *FORECAST)
+    data = json_output(cli(*FORECAST, "--json"))["data"]
+
+    assert cells(lines, "confidence%") == ["confidence%", "weeks", "finish", "by", "deadline"]
+    assert cells(lines, "85.0")[0] == "85.0"
+    assert [row["confidence"] for row in data] == [0.5, 0.7, 0.85, 0.95]
+    assert "chance%" in "\n".join(lines)
+
+
+def test_forecast_json_carries_the_history_it_drew_from(cli, golden_env):
+    meta = json_output(cli(*FORECAST, "--json"))["meta"]
+
+    assert meta["samples"] == [0, 0, 1, 0, 0, 2, 0, 0, 0, 2, 0, 0]
+    assert meta["trials"] == 10_000 and meta["seed"] == 0
+    assert meta["history"]["since"].startswith("2025-01-06")
+
+
+def test_forecast_ends_with_its_legend_and_the_glossary(cli, golden_env):
+    lines = table_lines(cli, *FORECAST)
+
+    assert lines[-5] == "assumes no new work joins the items; scope usually grows"
+    assert lines[-4].startswith("confidence%: ")
+    assert lines[-1] == GLOSSARY
+
+
+def test_forecast_explains_the_deadline_columns_only_when_there_is_a_deadline(cli, golden_env):
+    lines = table_lines(cli, "forecast", "--items", "3")
+
+    assert lines[-2].startswith("confidence%: ")
+    assert not any(line.startswith(("by deadline:", "chance%:")) for line in lines)
+
+
+def test_forecast_rejects_a_date_it_cannot_read(cli, golden_env):
+    result = cli("forecast", "--deadline", "next friday")
+
+    assert result.exit_code == 1
+    assert "--deadline expects YYYY-MM-DD" in result.stderr
+
+
+def test_forecast_explained_in_the_metrics_topic(cli):
+    assert "forecast" in cli("help", "metrics").stdout

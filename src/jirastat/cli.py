@@ -1,6 +1,7 @@
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Annotated
 
 import typer
@@ -20,7 +21,7 @@ from rich.text import Text
 
 from jirastat import JirastatError, auth, clock, config, derive, output
 from jirastat.config import CHANGELOG_SOURCES, ConfigError, Profile
-from jirastat.filters.compile import compile_filter
+from jirastat.filters.compile import compile_filter, parse_date
 from jirastat.filters.fields import FIELDS
 from jirastat.filters.options import build_filter, build_window
 from jirastat.jira.client import JiraClient, JiraError
@@ -29,6 +30,7 @@ from jirastat.metrics import (
     Result,
     aging,
     cycle,
+    forecast,
     issues,
     rework,
     status_time,
@@ -452,6 +454,93 @@ def _sync_summary(report: SyncReport, seconds: float) -> str:
 
 for _name, (_metric, _help, _view) in METRICS.items():
     app.command(_name, help=_help)(_metric_command(_metric, _view))
+
+FORECAST_LEGEND = "confidence%: share of simulated futures that finish within these weeks"
+DEADLINE_LEGEND = (
+    "by deadline: items done by the deadline in that share of futures\n"
+    "chance%: share of futures that finish every item by the deadline"
+)
+
+
+def _forecast_view(deadline: bool) -> output.View:
+    legend = [FORECAST_LEGEND, *([DEADLINE_LEGEND] if deadline else []), GLOSSARY]
+    return output.View(
+        "Forecast",
+        "weeks to finish {items} items, history resolved "
+        "{history[since]:%Y-%m-%d} → {history[until]:%Y-%m-%d}",
+        summary_title="Inputs",
+        legend="\n".join(legend),
+    )
+
+
+@app.command("forecast")
+def forecast_command(
+    profile: ProfileOpt = None,
+    fmt: FormatOpt = output.OutputFormat.TABLE,
+    as_json: JsonOpt = False,
+    items: Annotated[
+        int | None,
+        typer.Option("--items", help="Items to finish. Default: open issues matching the filters."),
+    ] = None,
+    start: Annotated[
+        str | None, typer.Option("--start", help="When the work starts: YYYY-MM-DD. Default: now.")
+    ] = None,
+    deadline: Annotated[
+        str | None,
+        typer.Option("--deadline", help="Also forecast what is done by this date: YYYY-MM-DD."),
+    ] = None,
+    type_: TypeOpt = None,
+    label: LabelOpt = None,
+    exclude_label: ExcludeLabelOpt = None,
+    epic: EpicOpt = None,
+    assignee: AssigneeOpt = None,
+    since: Annotated[
+        str | None, typer.Option("--since", help="History start. Default: 90 days before --until.")
+    ] = None,
+    until: Annotated[
+        str | None, typer.Option("--until", help="History end (exclusive). Default: now.")
+    ] = None,
+    where: WhereOpt = None,
+    filter_: FilterOpt = None,
+) -> None:
+    """Weeks to finish a number of items, and what a deadline allows, from weekly throughput."""
+    with _reported_errors():
+        fmt = _output_format(fmt, as_json)
+        prof = config.load_profile(profile)
+        now = clock.now()
+        expr = build_filter(
+            types=type_ or (),
+            labels=label or (),
+            exclude_labels=exclude_label or (),
+            epics=epic or (),
+            assignees=assignee or (),
+            filter_names=filter_ or (),
+            named_filters=prof.filters,
+            where=where,
+        )
+        flt = compile_filter(expr, now)
+        window = build_window(since, until, None, now)
+        with _open_store(prof) as store:
+            result = forecast.run(
+                store,
+                flt,
+                window,
+                lambda: now,
+                items=items,
+                start=_forecast_date(start, "--start", now),
+                deadline=_forecast_date(deadline, "--deadline", now),
+            )
+        result.meta = {"profile": prof.name, **result.meta}
+        output.render(result, fmt, _forecast_view(deadline is not None))
+
+
+def _forecast_date(text: str | None, flag: str, now: datetime) -> datetime | None:
+    if text is None:
+        return None
+    value = parse_date(text, now)
+    if value is None:
+        raise JirastatError(f"{flag} expects YYYY-MM-DD, got {text!r}")
+    return value
 
 
 @app.command()

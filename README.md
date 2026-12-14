@@ -208,6 +208,17 @@ The issues behind any number, with every derived field. Pass the same options as
 jirastat issues --where "cycle_time > 2w" --format csv > slow.csv
 ```
 
+### forecast
+
+How many weeks a number of items takes, and how much a deadline allows, from a Monte Carlo replay of weekly throughput. Each simulated week draws the resolved count of one past week; 10,000 futures run with a fixed seed, so reruns agree.
+
+```sh
+jirastat forecast --epic ABC-100
+jirastat forecast --items 46 --start 2027-01-11 --deadline 2027-03-21
+```
+
+The table lists, for 50, 70, 85 and 95% confidence, the weeks the items take and the finish date. With `--deadline` it adds the items done by then and, under the table, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. The forecast assumes the team keeps its pace and that no new work joins the items. It does not model holidays or scope growth, so leave room for both. `jirastat help metrics` explains the numbers.
+
 ### fields
 
 The fields that `--where` accepts, with their types.
@@ -290,5 +301,5 @@ The tests use synthetic Jira payloads and mock HTTP with respx; none of them cal
 
 ## Roadmap
 
-- **Slice 2: `forecast`.** A Monte Carlo forecast over the weekly throughput samples that answers "how many items by date X" and "when will N items be done".
+- **Scope growth.** How much an epic grew after work on it started, to adjust a forecast's item count.
 - **Later.** GitHub pull request and review data as a second source, business-day durations, charts, and a web UI that reads the JSON output or the DuckDB file.
