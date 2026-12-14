@@ -9,7 +9,7 @@ dependencies = [
     "httpx",
     "keyring",
     "rich",
-    "tomli-w",
+    "tomlkit>=0.15.3",
     "typer",
 ]
 

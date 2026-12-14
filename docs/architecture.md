@@ -20,7 +20,7 @@ Raw and derived data are separate so that a change in how jirastat reads the JSO
 | Module | Job |
 |---|---|
 | `cli.py` | Typer commands, options, help text, legends and the `help` command. Wires the others together; holds no metric logic. |
-| `config.py` | Profiles in `~/.config/jirastat/config.toml`, and the store path under `~/.local/share/jirastat/`. |
+| `config.py` | Profiles in `~/.config/jirastat/config.toml`, and the store path under `~/.local/share/jirastat/`. Writes with tomlkit, in place, so comments survive. |
 | `auth.py` | The API token: `JIRASTAT_API_TOKEN`, else the keyring. |
 | `clock.py` | `now()`, the one place tests freeze time. |
 | `jira/client.py` | HTTP to Jira Cloud: search with paging, statuses, fields, retries on 429 and 503. |

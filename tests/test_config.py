@@ -101,3 +101,40 @@ def test_saving_keeps_other_profiles():
 
 def test_clock_now_is_timezone_aware_utc():
     assert clock.now().utcoffset() == timedelta(0)
+
+
+def test_a_new_config_explains_itself():
+    config.save_profile(make_profile())
+    text = config.config_path().read_text()
+
+    assert "# used without --profile or JIRASTAT_PROFILE" in text
+    assert "# One profile per Jira scope: pick one with --profile NAME." in text
+    assert "# what sync fetches; a changed JQL fetches everything again" in text
+    assert "# queue, active or done; default: the Jira status category" in text
+    assert '# "In Review" = "queue"' in text
+    assert "# named filters: use with --filter NAME" in text
+    assert "# bugs = 'type = Bug'" in text
+
+
+def test_saving_keeps_the_users_comments_and_edits():
+    config.save_profile(make_profile(stages={"Blocked": "queue"}))
+    path = config.config_path()
+    path.write_text(
+        path.read_text().replace('Blocked = "queue"', 'Blocked = "queue"  # waits on another team')
+        + "\n# my note at the end\n"
+    )
+
+    config.save_profile(make_profile(jql="project = NEW", stages={"Blocked": "queue"}))
+    text = path.read_text()
+
+    assert 'Blocked = "queue"  # waits on another team' in text
+    assert "# my note at the end" in text
+    assert "# what sync fetches" in text
+    assert config.load_profile("team").jql == "project = NEW"
+
+
+def test_saving_removes_keys_the_profile_no_longer_has():
+    config.save_profile(make_profile(fields={"team": "customfield_NNNNN"}))
+    config.save_profile(make_profile(fields={}))
+
+    assert config.load_profile("team").fields == {}

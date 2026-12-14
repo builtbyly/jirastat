@@ -176,7 +176,7 @@ def test_an_unknown_profile_names_the_command_that_creates_it(cli, golden_env):
 
 def test_an_incomplete_profile_names_the_command_that_completes_it(cli, golden_env):
     path = config.config_path()
-    path.write_text(path.read_text().replace('jql = "project = ABC"\n', ""))
+    path.write_text(re.sub(r"^jql = .*\n", "", path.read_text(), flags=re.M))
 
     result = cli("issues")
 

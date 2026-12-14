@@ -38,26 +38,33 @@ jirastat init --profile team
 
 The token is never written to the config file. `jirastat` reads it from `JIRASTAT_API_TOKEN` first, then from the keyring (service `jirastat`, username = the profile email). For scripted setup, pass `--site`, `--email`, `--jql` and `--save-token` or `--no-save-token`, and export `JIRASTAT_API_TOKEN`.
 
-The config file looks like this:
+`init` writes a config that explains itself, and edits it in place afterward, so its comments and yours survive a later `init`. With a few overrides and a named filter added by hand, it looks like this:
 
 ```toml
-default_profile = "team"
+# jirastat configuration. Edit freely: jirastat keeps your comments.
+# Explain the terms: jirastat help stages · metrics · forecast
+
+default_profile = "team" # used without --profile or JIRASTAT_PROFILE
+
+# One profile per Jira scope: pick one with --profile NAME.
 
 [profiles.team]
 site = "https://example.atlassian.net"
-email = "you@example.com"
-jql = "project = ABC"
-changelog_source = "bulk"
+email = "you@example.com" # the token lives in the keychain or JIRASTAT_API_TOKEN
+jql = "project = ABC" # what sync fetches; a changed JQL fetches everything again
+changelog_source = "bulk" # bulk, or per-issue when bulk is refused
 
-[profiles.team.fields]
+[profiles.team.fields] # custom field IDs that jirastat init found
 team = "customfield_NNNNN"
 
-[profiles.team.stages]
-"In Review" = "active"
-"Blocked" = "queue"
+[profiles.team.stages] # queue, active or done; default: the Jira status category
+"In Review" = "queue"
+Blocked = "queue" # waits on another team
+# see: jirastat help stages
 
-[profiles.team.filters]
+[profiles.team.filters] # named filters: use with --filter NAME
 clean = "not labels has security-auto and created >= -365d"
+# see: jirastat fields, for what to filter on
 ```
 
 Commands pick the profile from `--profile`, then `JIRASTAT_PROFILE`, then `default_profile`. Each profile has its own store at `~/.local/share/jirastat/<profile>.duckdb`. Both locations honor `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.
