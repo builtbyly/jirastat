@@ -20,6 +20,8 @@ SEED = 0  # fixed, so a rerun on the same data prints the same forecast
 MAX_WEEKS = 520
 ROUGH_BELOW_WEEKS = 8
 SCOPE_NOTE = "assumes no new work joins the items; scope usually grows"
+VERDICTS = {"on_track": "On track", "at_risk": "At risk", "off_track": "Off track"}
+ON_TRACK, AT_RISK = 0.85, 0.5  # a commitment holds at 85%; under 50% a miss is likelier
 
 
 class ForecastError(JirastatError):
@@ -58,6 +60,17 @@ def at_least(items: list[int], confidence: float) -> int:
     """The most items that at least `confidence` of the futures reach."""
     ordered = sorted(items)
     return ordered[len(ordered) - math.ceil(confidence * len(ordered))]
+
+
+def verdict(chance: float) -> str:
+    """On track at the commitment level, off track when missing is likelier than not."""
+    if chance >= ON_TRACK:
+        return "on_track"
+    return "at_risk" if chance >= AT_RISK else "off_track"
+
+
+def finish_text(finish: datetime | None) -> str:
+    return "not within 10 years" if finish is None else f"{finish:%Y-%m-%d}"
 
 
 def run(
@@ -123,17 +136,43 @@ def run(
             )
         reached = items_within(samples, weeks=deadline_weeks, trials=TRIALS, rng=rng)
         for row, confidence in zip(rows, CONFIDENCES, strict=True):
-            row["by_deadline"] = at_least(reached, confidence)
+            row["by_deadline"] = min(at_least(reached, confidence), items)
         finished = sum(1 for w in weeks if w is not None and w <= deadline_weeks)
         summary |= {
             "deadline": deadline,
             "deadline_weeks": deadline_weeks,
             "chance": finished / TRIALS,
         }
+    meta["headline"] = _headline(items, rows, deadline, summary.get("chance"))
+    if deadline is not None:
+        meta["verdict"] = verdict(summary["chance"])
     meta["summary"] = [summary]
     meta["items"] = meta["counts"]["items"] = items
     meta["notes"].append(SCOPE_NOTE)
     return Result(rows, meta)
+
+
+def _headline(
+    items: int, rows: list[dict], deadline: datetime | None, chance: float | None
+) -> list[str]:
+    """The answer in words, before the table: the deadline verdict, then the finish dates."""
+    by_confidence = {row["confidence"]: row for row in rows}
+    lines = []
+    if deadline is not None and chance is not None:
+        label = f"{VERDICTS[verdict(chance)]} for {deadline:%Y-%m-%d}"
+        if items == 0:
+            return [f"{label}: nothing left to finish"]
+        lines += [
+            f"{label}: {chance * 100:.1f}% chance of finishing all {items} items",
+            f"By then: 85% sure of at least {by_confidence[0.85]['by_deadline']} done",
+        ]
+    elif items == 0:
+        return ["Nothing left to finish"]
+    lines.append(
+        f"All {items} done: 50% by {finish_text(by_confidence[0.5]['finish'])}, "
+        f"85% by {finish_text(by_confidence[0.85]['finish'])}"
+    )
+    return lines
 
 
 def _whole_weeks(start: datetime, end: datetime) -> Window:

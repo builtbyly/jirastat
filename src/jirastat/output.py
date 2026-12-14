@@ -53,6 +53,7 @@ TABLE_HEADERS = {
     "chance": "chance%",
 }
 PERCENT = frozenset({"flow_efficiency", "share", "confidence", "chance"})
+VERDICT_STYLES = {"on_track": "bold green", "at_risk": "bold yellow", "off_track": "bold red"}
 FLEX_MIN_WIDTH = 12
 FALLBACK_TERMINAL_SIZE = (160, 24)
 
@@ -81,7 +82,7 @@ def _columns(rows: list[dict]) -> list[str]:
 
 
 def _csv(result: Result) -> None:
-    for note in result.meta.get("notes", []):
+    for note in [*result.meta.get("headline", []), *result.meta.get("notes", [])]:
         print(note, file=sys.stderr)
     if not result.rows:
         return
@@ -120,6 +121,7 @@ def _table(result: Result, view: View) -> None:
     console = Console(width=width)
     meta = result.meta
     _line(console, _title(view, meta))
+    _headline(console, meta)
     trailer = "no matching issues"
     if result.rows:
         table, hidden = _fitted_table(result.rows, width, view.flex, view.optional)
@@ -142,6 +144,17 @@ def _table(result: Result, view: View) -> None:
         )
     for line in [*meta.get("notes", []), *view.legend.splitlines()]:
         _line(console, line)
+
+
+def _headline(console: Console, meta: dict) -> None:
+    """The answer in words under the title. Only a verdict gets color, and its words say
+    the same thing, so the line still reads in a pipe or under NO_COLOR."""
+    style = VERDICT_STYLES.get(meta.get("verdict", ""))
+    for i, line in enumerate(meta.get("headline", [])):
+        text = Text(line)
+        if i == 0 and style:
+            text.stylize(style, 0, line.index(" for "))
+        console.print(text, highlight=False, emoji=False)
 
 
 def _line(console: Console, text: str) -> None:

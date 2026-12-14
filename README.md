@@ -217,7 +217,15 @@ jirastat forecast --epic ABC-100
 jirastat forecast --items 46 --start 2027-01-11 --deadline 2027-03-21
 ```
 
-The table lists, for 50, 70, 85 and 95% confidence, the weeks the items take and the finish date. With `--deadline` it adds the items done by then and, under the table, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. The forecast assumes the team keeps its pace and that no new work joins the items. It does not model holidays or scope growth, so leave room for both. `jirastat help metrics` explains the numbers.
+The first lines answer in words. With a deadline the first one starts with a verdict, colored in a color terminal: **On track** when the chance of finishing every item by then is 85% or more, **At risk** from 50%, **Off track** below 50%:
+
+```
+Off track for 2027-03-21: 0.1% chance of finishing all 23 items
+By then: 85% sure of at least 10 done
+All 23 done: 50% by 2027-05-10, 85% by 2027-05-24
+```
+
+The table below lists, for 50, 70, 85 and 95% confidence, the weeks the items take and the finish date. With `--deadline` it adds the items done by then and, under the table, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. The forecast assumes the team keeps its pace and that no new work joins the items. It does not model holidays or scope growth, so leave room for both. `jirastat help metrics` explains the numbers.
 
 ### fields
 

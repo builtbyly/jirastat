@@ -11,7 +11,13 @@ Tests: `test_tables_fit_an_80_column_terminal_without_cutting_numbers` (ghstat),
 
 **Drop low-priority columns instead of squeezing them, and say so.** Each command lists its optional columns in the order they drop. Directly under the table, a note says `N more columns in a wider terminal or with --format csv`. Why: per-item lists, such as `prs` and `issues`, carry more fields than any terminal shows. Summaries belong in the terminal; the full list belongs in CSV.
 
-**Light borders.** `box.SIMPLE_HEAD`: a rule under the header and nothing else, no edge padding, and Rich's default colors only. Nothing hard-codes a color, so the output follows the terminal theme, respects `NO_COLOR` and stays plain in a pipe.
+**Light borders.** `box.SIMPLE_HEAD`: a rule under the header and nothing else, no edge padding, and Rich's default colors only. Apart from a verdict (below), nothing hard-codes a color, so the output follows the terminal theme, respects `NO_COLOR` and stays plain in a pipe.
+
+**Help pages use two styles.** Bold for titles, headings and the terms you scan for; cyan for what you type, every `ghstat …` command and `--flag`, as Typer's own `--help` shows options. No color carries a judgment. Why: past two styles, color decorates instead of guiding.
+
+**Dim what is not to be trusted.** A row with `n` below 5 is dimmed, with the note `dim: under 5 PRs; percentiles rest on one or two of them`, and only in a color terminal. Dimming, not green and red: traffic-light colors read as good and bad, not as trust, and fail for colorblind readers. The `n` column keeps the meaning where there is no style. Why: an area with 2 pull requests printed p95 with the same weight as one with 12.
+
+**Color a verdict, and say it in words.** A forecast's headline starts with its verdict, `On track`, `At risk` or `Off track`, in bold green, yellow or red, and only in a color terminal. The verdict is good or bad news, the one case where traffic-light colors fit. The words carry it for colorblind readers, in a pipe and under `NO_COLOR`. Nothing else gets a color. Why: a forecast that says a deadline will slip has to be impossible to miss.
 
 **A title line names what, the unit and the window.** The title is its own left-aligned line above the table, in the form `What (unit, window)`: `Cycle time (working hours, since 2026-09-13)`, `Throughput (issues per week, resolved 2026-09-14 → 2026-12-13)`. Units live in the title, not in the cells. A table that mixes units adds a `unit` column. Why: a number without its unit and period is not readable on its own. Rich's own table title is centered and wraps to the table's width, so it is not used.
 
@@ -26,6 +32,8 @@ Tests: `test_tables_fit_an_80_column_terminal_without_cutting_numbers` (ghstat),
 **Naming.** Durations are singular (`review`, `cycle`, `age`) and counts are plural (`rounds`, `reopens`, `issues`). Commands that list things are plural (`prs`, `reviewers`, `issues`).
 
 ## Notes, legends and help
+
+**Lead with the answer when a command answers a question.** One to three plain lines go between the title and the table, such as `Off track for 2027-03-21: 0.1% chance of finishing all 23 items`. The table below holds the detail. CSV prints these lines on stderr with the notes. Why: a forecast table of confidence levels left the reader to work out what it meant for their deadline.
 
 **Below each table, in this order:** the hidden-columns note, notes about the data (what was left out and why), the legend, then the help pointer. Each prints on one line at 80 columns, with Rich markup off. Why: Rich silently ate `[coding]` in a note, and wrapped notes read as broken output.
 
@@ -43,6 +51,10 @@ Tests: `test_json_flag_matches_format_json` (ghstat); the `--format` tests in `t
 **JSON is for programs.** It holds the full field names and the stored values. jirastat's JSON is `{"meta": …, "data": [...]}`, with the window, filters and notes in `meta`.
 
 **Profiles and defaults cut typing.** The config holds a default scope or profile, so the bare command works. A `config` command, or `init` output, shows what was resolved.
+
+**A window can close.** `--until` takes the same forms as `--since` and counts through the end of that day; the title then names both ends: `2026-08-09 to 2026-12-09`. Why: a number quoted in a planning post has to reproduce later.
+
+**Named slices live in the config.** ghstat's `[areas]` maps a name to path globs, used by `--area NAME` and `--group-by area`. An item in two slices counts in each; an item in none counts under `other`. Why: retyping paths per command makes reports disagree.
 
 ## Sync
 

@@ -52,6 +52,9 @@ Forecast
   - History is the whole ISO weeks in the window, the last 90 days by default.
     The filters pick both the history and, without --items, the open issues
     to finish. Under 8 weeks of history the forecast is rough.
+  - The first lines answer in words. With --deadline the first starts with a
+    verdict on the chance of finishing every item by then: On track at 85%
+    or more, At risk from 50%, Off track below 50%.
   - confidence 85% with 9 weeks: 85% of the futures finished within 9 weeks.
     With --deadline, by deadline is the items done by then in that share of
     futures, and chance is the share that finished every item.

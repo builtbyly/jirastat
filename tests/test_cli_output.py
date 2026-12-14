@@ -446,6 +446,32 @@ def test_forecast_ends_with_its_legend_and_the_glossary(cli, golden_env):
     assert lines[-1] == GLOSSARY
 
 
+def test_forecast_puts_the_headline_between_the_title_and_the_table(cli, golden_env):
+    lines = table_lines(cli, *FORECAST)
+    headline = json_output(cli(*FORECAST, "--json"))["meta"]["headline"]
+
+    assert lines[0].startswith("Forecast (")
+    assert lines[1 : 1 + len(headline)] == headline
+
+
+def test_forecast_colors_only_the_verdict_and_only_in_a_color_terminal(cli, golden_env):
+    colored = cli(*FORECAST, env={"COLUMNS": "200", "FORCE_COLOR": "1"}).stdout
+    plain = cli(*FORECAST, env={"COLUMNS": "200", "NO_COLOR": "1"}).stdout
+
+    color = re.compile(r"\x1b\[[\d;]*3[0-7]m")  # a foreground color, not just bold headers
+    colored_lines = [i for i, line in enumerate(colored.splitlines()) if color.search(line)]
+    assert colored_lines == [1]
+    assert re.search(r"\x1b\[1;3[123]m(On track|At risk|Off track)\x1b\[0m for ", colored)
+    assert "\x1b[" not in plain
+
+
+def test_forecast_csv_prints_the_headline_on_stderr(cli, golden_env):
+    result = cli(*FORECAST, "--format", "csv")
+
+    assert "chance of finishing all 3 items" in result.stderr
+    assert "chance of finishing" not in result.stdout
+
+
 def test_forecast_explains_the_deadline_columns_only_when_there_is_a_deadline(cli, golden_env):
     lines = table_lines(cli, "forecast", "--items", "3")
 

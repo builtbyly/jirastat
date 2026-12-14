@@ -186,3 +186,57 @@ def test_a_deadline_before_the_start_fails(run):
 def test_negative_items_fail(run):
     with pytest.raises(ForecastError, match="--items"):
         run(items=-1)
+
+
+def test_a_deadline_gives_a_verdict_and_a_headline_that_leads_with_the_answer(run):
+    result = run(items=3, start="2025-04-07", deadline="2025-06-02")
+    summary = result.meta["summary"][0]
+    weeks = {r["confidence"]: r for r in result.rows}
+
+    assert result.meta["verdict"] in ("on_track", "at_risk", "off_track")
+    assert result.meta["headline"] == [
+        f"{forecast.VERDICTS[result.meta['verdict']]} for 2025-06-02: "
+        f"{summary['chance'] * 100:.1f}% chance of finishing all 3 items",
+        f"By then: 85% sure of at least {weeks[0.85]['by_deadline']} done",
+        f"All 3 done: 50% by {weeks[0.5]['finish']:%Y-%m-%d}, "
+        f"85% by {weeks[0.85]['finish']:%Y-%m-%d}",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("chance", "verdict"),
+    [
+        (1.0, "on_track"),
+        (0.85, "on_track"),
+        (0.849, "at_risk"),
+        (0.5, "at_risk"),
+        (0.49, "off_track"),
+    ],
+)
+def test_the_verdict_follows_the_chance_of_finishing_by_the_deadline(chance, verdict):
+    assert forecast.verdict(chance) == verdict
+
+
+def test_without_a_deadline_the_headline_gives_only_the_finish_dates(run):
+    result = run(items=3, start="2025-04-07")
+
+    assert "verdict" not in result.meta
+    assert len(result.meta["headline"]) == 1
+    assert result.meta["headline"][0].startswith("All 3 done: 50% by ")
+
+
+def test_nothing_left_says_so(run):
+    assert run(items=0, deadline="2025-06-02").meta["headline"][0] == (
+        "On track for 2025-06-02: nothing left to finish"
+    )
+
+
+def test_a_future_that_never_finishes_reads_as_not_within_ten_years():
+    assert forecast.finish_text(None) == "not within 10 years"
+
+
+def test_items_by_the_deadline_never_exceed_the_items(run):
+    result = run(items=1, start="2025-04-07", deadline="2025-12-01")
+
+    assert all(row["by_deadline"] <= 1 for row in result.rows)
+    assert result.meta["headline"][1] == "By then: 85% sure of at least 1 done"
