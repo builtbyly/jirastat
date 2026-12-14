@@ -64,6 +64,6 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
     meta["excluded_from_cycle"] = excluded
     if excluded:
         issues = "1 resolved issue" if excluded == 1 else f"{excluded} resolved issues"
-        meta["notes"].append(f"{issues} left out of cycle time: never entered an active stage")
+        meta["notes"].append(f"{issues} left out: never entered an active stage")
     meta["notes"] += multi_group_notes(store, selection, group_by, INCLUDED)
     return Result(rows, meta)

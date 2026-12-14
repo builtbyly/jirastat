@@ -70,7 +70,7 @@ def verdict(chance: float) -> str:
 
 
 def finish_text(finish: datetime | None) -> str:
-    return "not within 10 years" if finish is None else f"{finish:%Y-%m-%d}"
+    return "not in 10 years" if finish is None else f"by {finish:%Y-%m-%d}"
 
 
 def run(
@@ -131,8 +131,7 @@ def run(
         deadline_weeks = days // 7
         if days % 7:
             meta["notes"].append(
-                f"deadline: {deadline_weeks} whole weeks from the start; "
-                f"the {days % 7} days after are left out"
+                f"deadline: {deadline_weeks} whole weeks; the {days % 7} days after are left out"
             )
         reached = items_within(samples, weeks=deadline_weeks, trials=TRIALS, rng=rng)
         for row, confidence in zip(rows, CONFIDENCES, strict=True):
@@ -163,14 +162,14 @@ def _headline(
         if items == 0:
             return [f"{label}: nothing left to finish"]
         lines += [
-            f"{label}: {chance * 100:.1f}% chance of finishing all {items} items",
+            f"{label}: {chance * 100:.1f}% chance of all {items} items",
             f"By then: 85% sure of at least {by_confidence[0.85]['by_deadline']} done",
         ]
     elif items == 0:
         return ["Nothing left to finish"]
     lines.append(
-        f"All {items} done: 50% by {finish_text(by_confidence[0.5]['finish'])}, "
-        f"85% by {finish_text(by_confidence[0.85]['finish'])}"
+        f"All {items} done: 50% {finish_text(by_confidence[0.5]['finish'])}, "
+        f"85% {finish_text(by_confidence[0.85]['finish'])}"
     )
     return lines
 

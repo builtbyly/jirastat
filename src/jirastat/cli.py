@@ -38,17 +38,31 @@ from jirastat.metrics import (
 )
 from jirastat.store import Store
 from jirastat.sync import SyncReport, run_sync
-from jirastat.topics import TOPICS
+from jirastat.topics import TOPICS, styled
 
 DISCOVERED_FIELDS = {"team": "Team", "epic_link": "Epic Link"}
-GLOSSARY = "Terms explained: jirastat help stages · jirastat help metrics"
-STATS_LEGEND = "pXX: XX% of issues took at most this long · n: issues counted"
+STATS_TERMS = [("pXX", "XX% of issues took at most this long"), ("n", "issues counted")]
+
+
+def _legend(
+    terms: list[tuple[str, str]], command: str, topics: tuple[str, ...] = ("stages", "metrics")
+) -> str:
+    """The notes under a table: an aligned list of its terms, then where to learn more,
+    each line within 60 columns."""
+    width = max((len(term) for term, _ in terms), default=0) + 2
+    lines = [f"{term:<{width}}{meaning}" for term, meaning in terms]
+    pointers = [
+        f"How to use: jirastat {command} help",
+        f"Terms: jirastat help {' · '.join(topics)}",
+    ]
+    return "\n".join([*lines, *([""] if lines else []), *pointers])
+
 
 app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
     help="Sync a Jira Cloud project into DuckDB and compute flow metrics offline.",
-    epilog="Explain the terms: jirastat help stages · jirastat help metrics",
+    epilog="Explain the terms: jirastat help stages · metrics · forecast",
 )
 
 ProfileOpt = Annotated[
@@ -163,7 +177,12 @@ METRICS: dict[str, tuple[Metric, str, output.View]] = {
     "cycle": (
         cycle.run,
         "n, mean, p50, p85 and p95 of cycle, lead, wait and active time and flow efficiency.",
-        output.View("Cycle time", "calendar days", legend=f"{STATS_LEGEND}\n{GLOSSARY}"),
+        output.View(
+            "Cycle time",
+            "calendar days",
+            optional=("mean",),
+            legend=_legend(STATS_TERMS, "cycle"),
+        ),
     ),
     "throughput": (
         throughput.run,
@@ -172,8 +191,13 @@ METRICS: dict[str, tuple[Metric, str, output.View]] = {
             "Throughput",
             "issues per {bucket}",
             summary_title="Variation across {bucket}s",
-            legend="stdev: standard deviation · cv: stdev / mean, higher means less predictable"
-            f"\n{GLOSSARY}",
+            legend=_legend(
+                [
+                    ("stdev", "standard deviation"),
+                    ("cv", "stdev / mean; higher is less predictable"),
+                ],
+                "throughput",
+            ),
         ),
     ),
     "aging": (
@@ -183,8 +207,14 @@ METRICS: dict[str, tuple[Metric, str, output.View]] = {
             "Aging",
             "calendar days since first active",
             flex="summary",
-            optional=("type",),
-            legend=f"> p85, > p50: older than the reference p85 or p50 cycle time\n{GLOSSARY}",
+            optional=("type", "summary"),
+            legend=_legend(
+                [
+                    ("> p85", "older than the cycle p85 of the last 90 days"),
+                    ("> p50", "older than the cycle p50 of the last 90 days"),
+                ],
+                "aging",
+            ),
         ),
     ),
     "rework": (
@@ -193,9 +223,13 @@ METRICS: dict[str, tuple[Metric, str, output.View]] = {
         output.View(
             "Reworked issues",
             flex="summary",
-            optional=("type", "status"),
+            optional=("type", "back_transitions", "reopens", "summary"),
             summary_title="Rework totals",
-            legend=f"rework: reopens + back-transitions · share%: reworked / issues\n{GLOSSARY}",
+            summary_optional=("back_transitions", "reopens"),
+            legend=_legend(
+                [("rework", "reopens + back-transitions"), ("share%", "reworked / issues")],
+                "rework",
+            ),
         ),
     ),
     "status-time": (
@@ -204,9 +238,14 @@ METRICS: dict[str, tuple[Metric, str, output.View]] = {
         output.View(
             "Time in status",
             "calendar days",
-            optional=("stage",),
-            legend="p85: 85% of issues spent at most this long in the status · "
-            f"share%: of all time\n{GLOSSARY}",
+            optional=("stage", "total_days", "median_days"),
+            legend=_legend(
+                [
+                    ("p85", "85% of issues spent at most this long"),
+                    ("share%", "share of all time in the status"),
+                ],
+                "status-time",
+            ),
         ),
     ),
     "issues": (
@@ -227,9 +266,9 @@ METRICS: dict[str, tuple[Metric, str, output.View]] = {
                 "resolved",
                 "type",
                 "lead_time",
+                "summary",
             ),
-            legend="-: does not apply, such as cycle for an open issue or age for a resolved one"
-            f"\n{GLOSSARY}",
+            legend=_legend([("-", "does not apply, such as age for a resolved issue")], "issues"),
         ),
     ),
 }
@@ -455,21 +494,20 @@ def _sync_summary(report: SyncReport, seconds: float) -> str:
 for _name, (_metric, _help, _view) in METRICS.items():
     app.command(_name, help=_help)(_metric_command(_metric, _view))
 
-FORECAST_LEGEND = "confidence%: share of simulated futures that finish within these weeks"
-DEADLINE_LEGEND = (
-    "by deadline: items done by the deadline in that share of futures\n"
-    "chance%: share of futures that finish every item by the deadline"
-)
+FORECAST_TERMS = [("confidence%", "futures that finish within these weeks")]
+DEADLINE_TERMS = [
+    ("by deadline", "items done by then in that share of futures"),
+    ("chance%", "futures that finish every item by then"),
+]
 
 
 def _forecast_view(deadline: bool) -> output.View:
-    legend = [FORECAST_LEGEND, *([DEADLINE_LEGEND] if deadline else []), GLOSSARY]
+    terms = FORECAST_TERMS + (DEADLINE_TERMS if deadline else [])
     return output.View(
         "Forecast",
-        "weeks to finish {items} items, history resolved "
-        "{history[since]:%Y-%m-%d} → {history[until]:%Y-%m-%d}",
+        "weeks, {items} items, resolved {history[since]:%Y-%m-%d} → {history[until]:%Y-%m-%d}",
         summary_title="Inputs",
-        legend="\n".join(legend),
+        legend=_legend(terms, "forecast", ("forecast", "metrics")),
     )
 
 
@@ -552,8 +590,8 @@ def fields(fmt: FormatOpt = output.OutputFormat.TABLE, as_json: JsonOpt = False)
             {"name": f.name, "kind": f.kind, "type": f.type, "description": f.description}
             for f in FIELDS.values()
         ]
-        notes = ["durations are days (12h, 3d, 2w); dates are YYYY-MM-DD or relative (-30d)"]
-        view = output.View("Fields for --where", flex="description")
+        notes = ["durations: 12h, 3d or 2w", "dates: YYYY-MM-DD, or relative such as -30d"]
+        view = output.View("Fields for --where", flex="description", legend=_legend([], "fields"))
         output.render(Result(rows, {"notes": notes}), fmt, view)
 
 
@@ -561,16 +599,17 @@ def fields(fmt: FormatOpt = output.OutputFormat.TABLE, as_json: JsonOpt = False)
 def help_command(
     ctx: typer.Context,
     name: Annotated[
-        str | None, typer.Argument(help="A command such as cycle, or a topic: stages, metrics.")
+        str | None,
+        typer.Argument(help="A command such as cycle, or a topic: stages, metrics, forecast."),
     ] = None,
 ) -> None:
-    """Show help for jirastat, for one command, or explain a topic (stages, metrics)."""
+    """Show help for jirastat, for one command, or explain a topic: stages, metrics, forecast."""
     root = ctx.parent
     if name is None:
         typer.echo(root.get_help())
         raise typer.Exit()
     if name in TOPICS:
-        typer.echo(TOPICS[name])
+        Console(highlight=False).print(styled(name), end="")
         raise typer.Exit()
     target = root.command.get_command(root, name)
     if target is None:

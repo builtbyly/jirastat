@@ -149,9 +149,7 @@ def test_cycle_group_by_type(run):
         pytest.approx(9.4),
         pytest.approx(9.8),
     )
-    assert result.meta["notes"] == [
-        "1 resolved issue left out of cycle time: never entered an active stage"
-    ]
+    assert result.meta["notes"] == ["1 resolved issue left out: never entered an active stage"]
 
 
 def test_cycle_group_by_label_counts_multi_label_issues_in_each_group(run):

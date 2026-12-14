@@ -216,7 +216,7 @@ def test_help_command_shows_the_overview_each_command_and_the_topics(cli):
     assert "jirastat help" in unknown.stderr
 
 
-GLOSSARY = "Terms explained: jirastat help stages · jirastat help metrics"
+TERMS = "Terms: jirastat help stages · metrics"
 TABLE_COMMANDS = [
     ["cycle"],
     ["cycle", "--group-by", "label"],
@@ -246,14 +246,16 @@ def cells(lines, first):
     return next(line.split() for line in lines if line.split()[:1] == [first])
 
 
+@pytest.mark.parametrize("columns", [60, 80])
 @pytest.mark.parametrize("command", TABLE_COMMANDS, ids=" ".join)
-def test_tables_fit_an_80_column_terminal_without_cutting_numbers_keys_or_headers(
-    cli, golden_env, command
+def test_tables_fit_60_and_80_columns_without_cutting_numbers_keys_or_headers(
+    cli, golden_env, command, columns
 ):
-    lines = table_lines(cli, *command, columns=80)
+    lines = table_lines(cli, *command, columns=columns)
     data = json_output(cli(*command, "--json"))["data"]
+    title = lines[0]
 
-    assert max(len(line) for line in lines) <= 80
+    assert max(len(line) for line in lines if line != title) <= columns
     assert not re.search(r"[\d.]…", "\n".join(lines))
     header = lines[next(i for i, line in enumerate(lines) if line.strip().startswith("─")) - 1]
     assert "…" not in header
@@ -286,7 +288,7 @@ def test_the_aging_reference_note_fits_80_columns_with_large_numbers():
         (["issues", "--since", "2025-03-15"], "Issues (calendar days, resolved since 2025-03-15)"),
         (
             ["forecast", "--items", "3"],
-            "Forecast (weeks to finish 3 items, history resolved 2025-01-06 → 2025-03-31)",
+            "Forecast (weeks, 3 items, resolved 2025-01-06 → 2025-03-31)",
         ),
     ],
 )
@@ -385,10 +387,10 @@ def test_columns_that_do_not_fit_are_dropped_with_a_note(cli, golden_env):
 
 
 @pytest.mark.parametrize("command", METRIC_COMMANDS)
-def test_metric_tables_end_with_the_pointer_to_the_glossary(cli, golden_env, command):
+def test_metric_tables_end_with_pointers_to_their_help_and_the_glossary(cli, golden_env, command):
     csv_result = cli(command, "--format", "csv")
 
-    assert table_lines(cli, command)[-1] == GLOSSARY
+    assert table_lines(cli, command)[-3:] == ["", f"How to use: jirastat {command} help", TERMS]
     assert "jirastat help" not in cli(command, "--json").stdout
     assert "jirastat help" not in csv_result.stdout + csv_result.stderr
 
@@ -396,10 +398,10 @@ def test_metric_tables_end_with_the_pointer_to_the_glossary(cli, golden_env, com
 def test_statistics_tables_explain_their_abbreviations_under_the_notes(cli, golden_env):
     lines = table_lines(cli, "cycle")
 
-    assert lines[-3:] == [
-        "1 resolved issue left out of cycle time: never entered an active stage",
-        "pXX: XX% of issues took at most this long · n: issues counted",
-        GLOSSARY,
+    assert lines[-6:-3] == [
+        "1 resolved issue left out: never entered an active stage",
+        "pXX  XX% of issues took at most this long",
+        "n    issues counted",
     ]
 
 
@@ -441,9 +443,13 @@ def test_forecast_json_carries_the_history_it_drew_from(cli, golden_env):
 def test_forecast_ends_with_its_legend_and_the_glossary(cli, golden_env):
     lines = table_lines(cli, *FORECAST)
 
-    assert lines[-5] == "assumes no new work joins the items; scope usually grows"
-    assert lines[-4].startswith("confidence%: ")
-    assert lines[-1] == GLOSSARY
+    assert lines[-7] == "assumes no new work joins the items; scope usually grows"
+    assert lines[-6].startswith("confidence%  ")
+    assert lines[-3:] == [
+        "",
+        "How to use: jirastat forecast help",
+        "Terms: jirastat help forecast · metrics",
+    ]
 
 
 def test_forecast_puts_the_headline_between_the_title_and_the_table(cli, golden_env):
@@ -466,15 +472,15 @@ def test_the_forecast_verdict_is_bold_and_never_a_traffic_light_color(cli, golde
 def test_forecast_csv_prints_the_headline_on_stderr(cli, golden_env):
     result = cli(*FORECAST, "--format", "csv")
 
-    assert "chance of finishing all 3 items" in result.stderr
-    assert "chance of finishing" not in result.stdout
+    assert "chance of all 3 items" in result.stderr
+    assert "chance of all" not in result.stdout
 
 
 def test_forecast_explains_the_deadline_columns_only_when_there_is_a_deadline(cli, golden_env):
     lines = table_lines(cli, "forecast", "--items", "3")
 
-    assert lines[-2].startswith("confidence%: ")
-    assert not any(line.startswith(("by deadline:", "chance%:")) for line in lines)
+    assert lines[-4].startswith("confidence%  ")
+    assert not any(line.startswith(("by deadline  ", "chance%  ")) for line in lines)
 
 
 def test_forecast_rejects_a_date_it_cannot_read(cli, golden_env):
@@ -496,3 +502,31 @@ def test_messages_start_with_a_colored_prefix_and_stay_plain_without_color(cli, 
     assert colored.stderr.startswith("\x1b[1;31merror:\x1b[0m ")
     assert plain.stderr.startswith("error: --group-by must be one of")
     assert "\x1b[" not in plain.stderr
+
+
+@pytest.mark.parametrize("command", TABLE_COMMANDS, ids=" ".join)
+def test_notes_legends_and_headlines_fit_60_columns(cli, golden_env, command):
+    meta = json_output(cli(*command, "--json"))["meta"]
+    lines = table_lines(cli, *command, columns=60)
+    written = [*meta.get("notes", []), *meta.get("headline", [])]
+    legend_start = next((i for i, line in enumerate(lines) if line.startswith("How to use")), None)
+
+    assert all(len(line) <= 60 for line in written)
+    if legend_start is not None:
+        assert all(len(line) <= 60 for line in lines[legend_start - 4 :])
+
+
+@pytest.mark.parametrize("topic", ["stages", "metrics", "forecast"])
+def test_help_topics_fit_60_columns_with_bold_terms_and_a_see_also(cli, topic):
+    result = cli("help", topic, env={"COLUMNS": "60"})
+    colored = cli("help", topic, env={"COLUMNS": "60", "FORCE_COLOR": "1"}).stdout
+
+    assert result.exit_code == 0
+    assert all(len(line) <= 60 for line in result.stdout.splitlines())
+    assert "See also" in result.stdout
+    assert "\x1b[1m" in colored and "\x1b[1;36mjirastat help" in colored
+    assert len(result.stdout.splitlines()) <= 50
+
+
+def test_help_topics_keep_config_section_names(cli):
+    assert "[profiles.NAME.stages]" in cli("help", "stages").stdout

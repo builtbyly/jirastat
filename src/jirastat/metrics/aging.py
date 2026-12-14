@@ -38,11 +38,9 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
     if reference["samples"]:
         meta["notes"].append(reference_note(reference))
     else:
-        meta["notes"].append(
-            "no issues resolved in the last 90 days match the filters, so nothing is marked"
-        )
+        meta["notes"].append("nothing marked: no issues resolved in the last 90 days")
     if window.since is not None or window.until is not None:
-        meta["notes"].append("aging has no window; --since and --until are ignored")
+        meta["notes"].append("aging has no window; --since and --until do nothing")
     meta["notes"] += multi_group_notes(store, selection, group_by)
     return Result(rows, meta)
 
@@ -75,6 +73,6 @@ def _marker(age: float, reference: dict) -> str:
 
 def reference_note(reference: dict) -> str:
     return (
-        f"reference: cycle p50 {reference['p50']:.1f}, p85 {reference['p85']:.1f} days "
-        f"({reference['samples']} resolved, last 90 days)"
+        f"reference: cycle p50 {reference['p50']:.1f}, p85 {reference['p85']:.1f} days, "
+        f"n {reference['samples']}"
     )

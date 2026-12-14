@@ -32,6 +32,7 @@ class View:
     flex: str | None = None
     optional: tuple[str, ...] = ()
     summary_title: str = ""
+    summary_optional: tuple[str, ...] = ()
     legend: str = ""
 
 
@@ -128,18 +129,19 @@ def _table(result: Result, view: View) -> None:
     if result.rows:
         table, hidden, dimmed = _fitted_table(result.rows, width, view.flex, view.optional, color)
         blocks.append(table)
-        if hidden:
-            plural = "s" if hidden > 1 else ""
-            notes.append(f"{hidden} more column{plural} in a wider terminal or with --format csv")
+        notes += _hidden_note(hidden)
     else:
         notes.append("no matching issues")
     summary = meta.get("summary")
+    summary_notes: list[str] = []
     if summary:
-        summary_table = (
-            _key_value_table(summary[0])
-            if len(summary) == 1
-            else _fitted_table(summary, width, None, (), color)[0]
-        )
+        if len(summary) == 1:
+            summary_table = _key_value_table(summary[0])
+        else:
+            summary_table, hidden, _ = _fitted_table(
+                summary, width, None, view.summary_optional, color
+            )
+            summary_notes += _hidden_note(hidden)
     if dimmed:
         notes.append(SMALL_N_NOTE)
     # A table that still does not fit prints at its full width and lets the terminal wrap
@@ -163,8 +165,15 @@ def _table(result: Result, view: View) -> None:
             console.print()
         console.print(Text(view.summary_title.format_map(meta), style=style.HEADING))
         console.print(summary_table)
-    for line in [*meta.get("notes", []), *view.legend.splitlines()]:
+    for line in [*summary_notes, *meta.get("notes", []), *view.legend.splitlines()]:
         console.print(style.typed(line))
+
+
+def _hidden_note(hidden: int) -> list[str]:
+    if not hidden:
+        return []
+    plural = "s" if hidden > 1 else ""
+    return [f"{hidden} more column{plural} in a wider terminal or with --format csv"]
 
 
 def _measure(table: Table) -> int:

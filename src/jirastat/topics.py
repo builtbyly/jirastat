@@ -1,65 +1,131 @@
+"""The glossary behind `jirastat help TOPIC`, in Rich markup: [bold] for headings and terms,
+\\[ for a literal [.
+
+Every line fits a 60-column terminal (tests check it), because the terminal rewraps longer
+lines and breaks the indentation.
+"""
+
+from jirastat.style import TYPED, TYPED_PATTERN
+
 STAGES = """\
-Stages: how jirastat reads your workflow
+[bold]Stages[/bold]: how jirastat reads your workflow
 
 Every status belongs to one of three stages:
 
-  queue    the issue waits: backlog, triaged, blocked, ready for review
-  active   someone works on it: in progress, in review
-  done     finished: done, closed, won't do
+  [bold]queue[/bold]    the issue waits
+           backlog, triaged, blocked, ready for review
 
-By default a status takes the stage of its Jira status category:
-To Do → queue, In Progress → active, Done → done. Unknown → queue.
+  [bold]active[/bold]   someone works on it
+           in progress, in review
 
-Jira's categories often file waiting statuses under In Progress, such as
-"Waiting for information" or "Ready for review". That time then counts as
-work, so cycle time starts early and flow efficiency looks too good. Override
-those statuses in the config, matched by name without regard to case:
+  [bold]done[/bold]     finished
+           done, closed, won't do
 
-  [profiles.<name>.stages]
-  "Ready For Review" = "queue"
+By default a status takes the stage of its Jira status
+category: To Do → queue, In Progress → active,
+Done → done, anything else → queue.
 
-The next command recomputes everything from the stored history, with no sync.
-`jirastat init` prints every status with its default stage.
+[bold]Good to know[/bold]
+
+  • Jira often files waiting statuses under In Progress,
+    such as "Waiting for information". That time then
+    counts as work: cycle time starts early and flow
+    efficiency looks too good.
+  • Override such a status in the config, matched by
+    name without regard to case:
+
+      \\[profiles.NAME.stages]
+      "Ready For Review" = "queue"
+
+  • The next command recomputes everything from the
+    stored history, with no sync.
+  • Every status with its stage: jirastat init.
+
+[bold]See also[/bold]
+
+  jirastat help metrics    what each number measures
 """
 
 METRICS = """\
-Metrics: what each number measures
+[bold]Metrics[/bold]: what each number measures
 
 Per issue, all in calendar days:
 
-  cycle_time        first entry into active → last entry into done
-  lead_time         created → last entry into done
-  active_time       time in active stages before the last done
-  wait_time         lead_time − active_time, so wait + active = lead
-  flow_efficiency   active_time / lead_time
-  reopens           transitions from done back to another stage
-  back_transitions  transitions from active back to queue
-  age               open issues in an active stage: now − first active entry
+  [bold]cycle_time[/bold]         first active → last done
+  [bold]lead_time[/bold]          created → last done
+  [bold]active_time[/bold]        time in active stages
+                     before the last done
+  [bold]wait_time[/bold]          lead_time − active_time
+  [bold]flow_efficiency[/bold]    active_time / lead_time
+  [bold]reopens[/bold]            done → another stage
+  [bold]back_transitions[/bold]   active → queue
+  [bold]age[/bold]                open and active: now −
+                     first active entry
 
-Rules
-  - resolved is the last entry into done, and only for issues that are in a
-    done stage now. A reopened issue loses it until it is done again.
-  - An issue that reached done without ever entering active has no cycle time.
-    `cycle` leaves it out and says how many it left out.
-  - Time in done before a reopen counts as wait.
-  - Percentiles interpolate linearly, so p85 can fall between two issues.
-  - Windowed commands count an issue when it was resolved in the window,
-    the last 90 days unless --since/--until say otherwise. --by changes the date.
+Statistics: [bold]n[/bold] counts the issues, [bold]pXX[/bold] is the time XX% of
+them took at most. p50 is normal flow, p85 is what to
+commit to, p95 finds outliers.
 
-Forecast
-  `forecast` replays history: each simulated week draws the resolved count of
-  one past week at random, 10,000 times, with a fixed seed so reruns agree.
-  - History is the whole ISO weeks in the window, the last 90 days by default.
-    The filters pick both the history and, without --items, the open issues
-    to finish. Under 8 weeks of history the forecast is rough.
-  - The first lines answer in words. With --deadline the first starts with a
-    verdict on the chance of finishing every item by then: On track at 85%
-    or more, At risk from 50%, Off track below 50%.
-  - confidence 85% with 9 weeks: 85% of the futures finished within 9 weeks.
-    With --deadline, by deadline is the items done by then in that share of
-    futures, and chance is the share that finished every item.
-  - It assumes the team works as it did and no new work joins the items.
-    Holidays and scope growth are not modelled; leave room for both.
+[bold]Good to know[/bold]
+
+  • resolved is the last entry into done, and only for
+    issues that are done now. A reopened issue loses it
+    until it is done again.
+  • An issue that reached done without ever being
+    active has no cycle time; cycle says how many it
+    left out.
+  • Time in done before a reopen counts as wait.
+  • Percentiles interpolate, so p85 can fall between
+    two issues.
+  • Windowed commands count an issue resolved in the
+    window: the last 90 days unless --since or --until
+    say otherwise. --by changes the date.
+
+[bold]See also[/bold]
+
+  jirastat help stages     queue, active and done
+  jirastat help forecast   how forecast reads history
 """
 
-TOPICS = {"stages": STAGES, "metrics": METRICS}
+FORECAST = """\
+[bold]Forecast[/bold]: when the work is likely done
+
+  jirastat forecast --items 23 --deadline 2027-03-21
+
+replays history: each simulated week draws the issues
+resolved in one past week, at random. 10,000 futures
+run with a fixed seed, so reruns agree.
+
+  [bold]confidence%[/bold]   futures that finish within the weeks
+                shown: 85% with 9 weeks means 85 of 100
+                futures were done within 9 weeks
+  [bold]by deadline[/bold]   items done by the deadline in that
+                share of futures
+  [bold]chance%[/bold]       futures that finish every item by
+                the deadline
+
+The first lines answer in words. With --deadline the
+verdict is [bold]On track[/bold] at a chance of 85% or more,
+[bold]At risk[/bold] from 50% and [bold]Off track[/bold] below 50%.
+
+[bold]Good to know[/bold]
+
+  • History is the whole weeks in --since and --until,
+    the last 90 days by default, never before the
+    synced data. Under 8 weeks it is rough.
+  • The filters pick both the history and, without
+    --items, the open issues to finish.
+  • It assumes the team keeps its pace and no new work
+    joins. Leave room for holidays and scope growth.
+
+[bold]See also[/bold]
+
+  jirastat help metrics    n, pXX and the per-issue times
+"""
+
+TOPICS = {"stages": STAGES, "metrics": METRICS, "forecast": FORECAST}
+
+
+def styled(topic: str) -> str:
+    """The topic with every command and flag in the typed style."""
+    return TYPED_PATTERN.sub(lambda match: f"[{TYPED}]{match.group()}[/]", TOPICS[topic])

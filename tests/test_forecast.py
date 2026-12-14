@@ -144,10 +144,7 @@ def test_a_deadline_mid_week_counts_whole_weeks_and_says_so(run):
     result = run(items=3, start="2025-04-07", deadline="2025-06-05")
 
     assert result.meta["summary"][0]["deadline_weeks"] == 8
-    assert (
-        "deadline: 8 whole weeks from the start; the 3 days after are left out"
-        in (result.meta["notes"])
-    )
+    assert "deadline: 8 whole weeks; the 3 days after are left out" in (result.meta["notes"])
 
 
 def test_the_same_inputs_give_the_same_forecast(run):
@@ -196,7 +193,7 @@ def test_a_deadline_gives_a_verdict_and_a_headline_that_leads_with_the_answer(ru
     assert result.meta["verdict"] in ("on_track", "at_risk", "off_track")
     assert result.meta["headline"] == [
         f"{forecast.VERDICTS[result.meta['verdict']]} for 2025-06-02: "
-        f"{summary['chance'] * 100:.1f}% chance of finishing all 3 items",
+        f"{summary['chance'] * 100:.1f}% chance of all 3 items",
         f"By then: 85% sure of at least {weeks[0.85]['by_deadline']} done",
         f"All 3 done: 50% by {weeks[0.5]['finish']:%Y-%m-%d}, "
         f"85% by {weeks[0.85]['finish']:%Y-%m-%d}",
@@ -231,8 +228,8 @@ def test_nothing_left_says_so(run):
     )
 
 
-def test_a_future_that_never_finishes_reads_as_not_within_ten_years():
-    assert forecast.finish_text(None) == "not within 10 years"
+def test_a_future_that_never_finishes_reads_as_not_in_ten_years():
+    assert forecast.finish_text(None) == "not in 10 years"
 
 
 def test_items_by_the_deadline_never_exceed_the_items(run):
