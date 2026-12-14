@@ -1,11 +1,12 @@
 """Monte Carlo forecast from weekly throughput: how many weeks a number of items takes,
-and how many items a deadline allows. Each simulated week draws one week of history."""
+and how many items a deadline allows. Each simulated week draws one week of history, and
+replays what was done in it and, with growth, what joined the work in it."""
 
 import math
 import random
 import statistics
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from jirastat import JirastatError
@@ -20,7 +21,8 @@ TRIALS = 10_000
 SEED = 0  # fixed, so a rerun on the same data prints the same forecast
 MAX_WEEKS = 520
 ROUGH_BELOW_WEEKS = 8
-SCOPE_NOTE = "assumes no new work joins the items; scope usually grows"
+SCOPE_NOTE = "assumes no new work joins; --growth replays how it grew"
+OUTGROWN_NOTE = "work grew as fast as it was done; many futures never finish"
 VERDICTS = {"on_track": "On track", "at_risk": "At risk", "off_track": "Off track"}
 ON_TRACK, AT_RISK = 0.85, 0.5  # a commitment holds at 85%; under 50% a miss is likelier
 
@@ -29,26 +31,58 @@ class ForecastError(JirastatError):
     pass
 
 
+@dataclass(frozen=True)
+class Week:
+    """One week of history: the items done in it, and the net that joined the work, which
+    is negative when more left than joined."""
+
+    done: int
+    joined: int
+
+
+@dataclass(frozen=True)
+class Growth:
+    """What the forecast replays as growth. Without epics, each issue `flt` picks joins when
+    it is created. With epics, their memberships among the issues `flt` picks: `flt` leaves
+    the epics out, so an issue that left them still counts as leaving."""
+
+    flt: Compiled
+    epics: tuple[str, ...] = ()
+
+
 def weeks_to_finish(
-    samples: list[int], *, items: int, trials: int, rng: random.Random
+    past: list[Week], *, items: int, trials: int, rng: random.Random
 ) -> list[int | None]:
-    """Per simulated future, the weeks until `items` are done; None past MAX_WEEKS."""
-    return [_weeks_until(samples, items, rng.choice) for _ in range(trials)]
+    """Per simulated future, the weeks until nothing is left of `items` and what joined
+    them; None past MAX_WEEKS."""
+    return [_weeks_until(past, items, rng.choice) for _ in range(trials)]
 
 
-def _weeks_until(samples: list[int], items: int, draw: Callable[[list[int]], int]) -> int | None:
-    done = weeks = 0
-    while done < items:
+def _weeks_until(past: list[Week], items: int, draw: Callable[[list[Week]], Week]) -> int | None:
+    left, weeks = items, 0
+    while left > 0:
         if weeks == MAX_WEEKS:
             return None
-        done += draw(samples)
+        week = draw(past)
+        left += week.joined - week.done
         weeks += 1
     return weeks
 
 
-def items_within(samples: list[int], *, weeks: int, trials: int, rng: random.Random) -> list[int]:
-    """Per simulated future, the items done in `weeks` weeks."""
-    return [sum(rng.choice(samples) for _ in range(weeks)) for _ in range(trials)]
+def items_within(
+    past: list[Week], *, items: int, weeks: int, trials: int, rng: random.Random
+) -> list[int]:
+    """Per simulated future, the items done in `weeks` weeks: at most the items and what
+    joined them in that future, and never below zero."""
+    return [_done_within(past, items, weeks, rng.choice) for _ in range(trials)]
+
+
+def _done_within(
+    past: list[Week], items: int, weeks: int, draw: Callable[[list[Week]], Week]
+) -> int:
+    drawn = [draw(past) for _ in range(weeks)]
+    existed = items + sum(week.joined for week in drawn)
+    return min(sum(week.done for week in drawn), max(existed, 0))
 
 
 def within(weeks: list[int | None], confidence: float) -> int | None:
@@ -83,6 +117,7 @@ def run(
     items: int | None,
     start: datetime | None,
     deadline: datetime | None,
+    growth: Growth | None = None,
 ) -> Result:
     now = clock()
     start = start or now
@@ -107,12 +142,14 @@ def run(
     clamped = first is not None and first > recent.since
     # Weeks before the synced data would read as weeks with nothing resolved.
     history = _whole_weeks(max(recent.since, first) if first else recent.since, recent.until)
-    samples = [r["issues"] for r in throughput.run(store, flt, history, None, clock).rows]
-    if not any(samples):
+    done = [r["issues"] for r in throughput.run(store, flt, history, None, clock).rows]
+    if not any(done):
         raise ForecastError(
             f"no issues resolved {history.since:%Y-%m-%d} → {history.until:%Y-%m-%d} "
             "match the filters; widen --since or loosen the filters"
         )
+    joined = _joined(store, growth, history, now) if growth else [0] * len(done)
+    past = [Week(d, j) for d, j in zip(done, joined, strict=True)]
 
     meta = base_meta(flt, window, "resolved", None)
     meta["window"] = None
@@ -121,22 +158,31 @@ def run(
         "until": history.until,
         "through": history.until - timedelta(days=1),
     }
-    meta["samples"] = samples
+    meta["samples"] = done
+    meta["growth"] = growth is not None
+    meta["joined"] = joined if growth else None
     meta["notes"].append(
-        f"history: {len(samples)} weeks from {history.since:%Y-%m-%d}, "
-        f"{min(samples)}-{max(samples)} a week, mean {statistics.fmean(samples):.1f}"
+        f"history: {len(done)} weeks from {history.since:%Y-%m-%d}, "
+        f"{min(done)}-{max(done)} a week, mean {statistics.fmean(done):.1f}"
     )
     if clamped:
         meta["notes"].append(f"history starts with the synced data, {history.since:%Y-%m-%d}")
+    if growth:
+        meta["notes"].append(
+            f"growth: {min(joined)} to {max(joined)} joined a week, "
+            f"mean {statistics.fmean(joined):.1f}"
+        )
+        if sum(joined) >= sum(done):
+            meta["notes"].append(OUTGROWN_NOTE)
     meta["trials"], meta["seed"] = TRIALS, SEED
     if items is None:
         items = _open_items(store, flt, now)
         meta["notes"].append(f"{items} items: open issues matching the filters")
-    if len(samples) < ROUGH_BELOW_WEEKS:
-        meta["notes"].append(f"only {len(samples)} weeks of history; treat the forecast as rough")
+    if len(past) < ROUGH_BELOW_WEEKS:
+        meta["notes"].append(f"only {len(past)} weeks of history; treat the forecast as rough")
 
     rng = random.Random(SEED)
-    weeks = weeks_to_finish(samples, items=items, trials=TRIALS, rng=rng)
+    weeks = weeks_to_finish(past, items=items, trials=TRIALS, rng=rng)
     rows = []
     for confidence in CONFIDENCES:
         needed = within(weeks, confidence)
@@ -147,9 +193,11 @@ def run(
     summary = {
         "items": items,
         "start": start,
-        "history_weeks": len(samples),
-        "per_week": statistics.fmean(samples),
+        "history_weeks": len(past),
+        "per_week": statistics.fmean(done),
     }
+    if growth:
+        summary["joined_per_week"] = statistics.fmean(joined)
     if deadline is not None:
         # The deadline day itself counts, as a finish date does.
         days = (deadline.date() - start.date()).days + 1
@@ -163,26 +211,31 @@ def run(
             meta["notes"].append(
                 f"deadline: {deadline_weeks} whole weeks; the {days % 7} days after are left out"
             )
-        reached = items_within(samples, weeks=deadline_weeks, trials=TRIALS, rng=rng)
+        reached = items_within(past, items=items, weeks=deadline_weeks, trials=TRIALS, rng=rng)
         for row, confidence in zip(rows, CONFIDENCES, strict=True):
-            row["by_deadline"] = min(at_least(reached, confidence), items)
+            row["by_deadline"] = at_least(reached, confidence)
         finished = sum(1 for w in weeks if w is not None and w <= deadline_weeks)
         summary |= {
             "deadline": deadline,
             "deadline_weeks": deadline_weeks,
             "chance_all": finished / TRIALS,
         }
-    meta["headline"] = _headline(items, rows, deadline, summary.get("chance_all"))
+    meta["headline"] = _headline(items, rows, deadline, summary.get("chance_all"), meta["growth"])
     if deadline is not None:
         meta["verdict"] = verdict(summary["chance_all"])
     meta["summary"] = [summary]
     meta["items"] = meta["counts"]["items"] = items
-    meta["notes"].append(SCOPE_NOTE)
+    if not growth:
+        meta["notes"].append(SCOPE_NOTE)
     return Result(rows, meta)
 
 
 def _headline(
-    items: int, rows: list[dict], deadline: datetime | None, chance: float | None
+    items: int,
+    rows: list[dict],
+    deadline: datetime | None,
+    chance: float | None,
+    growth: bool,
 ) -> list[str]:
     """The answer in words, before the table: the deadline verdict, then the finish dates."""
     by_confidence = {row["chance"]: row for row in rows}
@@ -191,14 +244,16 @@ def _headline(
         label = f"{VERDICTS[verdict(chance)]} for {deadline:%Y-%m-%d}"
         if items == 0:
             return [f"{label}: nothing left to finish"]
+        work = f"{items} + growth" if growth else f"{items} items"
         lines += [
-            f"{label}: {chance * 100:.1f}% chance of all {items} items",
+            f"{label}: {chance * 100:.1f}% chance of all {work}",
             f"By then: 85% sure of at least {by_confidence[0.85]['by_deadline']} done",
         ]
     elif items == 0:
         return ["Nothing left to finish"]
+    work = f"{items} + growth" if growth else f"{items} done"
     lines.append(
-        f"All {items} done: 50% {finish_text(by_confidence[0.5]['finish'])}, "
+        f"All {work}: 50% {finish_text(by_confidence[0.5]['finish'])}, "
         f"85% {finish_text(by_confidence[0.85]['finish'])}"
     )
     return lines
@@ -220,6 +275,28 @@ def _whole_weeks(start: datetime, end: datetime) -> Window:
 def _monday(moment: datetime) -> datetime:
     day = moment.replace(hour=0, minute=0, second=0, microsecond=0)
     return day - timedelta(days=day.weekday())
+
+
+def _joined(store: Store, growth: Growth, history: Window, now: datetime) -> list[int]:
+    """Per week of the history, bucketed as throughput is: the stays that start in it
+    minus the stays that end in it."""
+    selection = select(growth.flt, now, window=None, group_by=None, date_field="created")
+    events = "SELECT NULL AS group_key, created AS moment, 1 AS n FROM selected"
+    if growth.epics:
+        selection, (epics,) = selection.extend([epic.lower() for epic in growth.epics])
+        events = f"""
+            WITH stays AS (
+                SELECT m.joined, m.left_at
+                FROM epic_memberships m
+                JOIN selected USING (issue_id)
+                WHERE list_contains({epics}::VARCHAR[], lower(m.epic))
+            )
+            SELECT NULL AS group_key, joined AS moment, 1 AS n FROM stays
+            UNION ALL
+            SELECT NULL, left_at, -1 FROM stays WHERE left_at IS NOT NULL
+        """
+    rows = throughput.per_bucket(store, selection, history, "week", None, events)
+    return [row["issues"] for row in rows]
 
 
 def _open_items(store: Store, flt: Compiled, now: datetime) -> int:

@@ -129,13 +129,18 @@ verdict follows all done%: [bold]On track[/bold] at 85% or more,
     have not happened. A deadline goes in --deadline.
   • The filters pick both the history and, without
     --items, the open issues to finish.
-  • It assumes the team keeps its pace and no new work
-    joins. Leave room for holidays and scope growth;
-    jirastat growth shows how much epics grew.
+  • It assumes the team keeps its pace. Leave room for
+    holidays.
+  • Without --growth it assumes no new work joins. With
+    it, each week also replays what joined that past
+    week: issues created, or with --epic, joined minus
+    left. An epic's breakdown right after work starts
+    reads as growth; start --since after it.
 
 [bold]See also[/bold]
 
   jirastat help metrics    n, pXX and the per-issue times
+  jirastat growth          how much each epic grew
 """
 
 TOPICS = {"stages": STAGES, "metrics": METRICS, "forecast": FORECAST}

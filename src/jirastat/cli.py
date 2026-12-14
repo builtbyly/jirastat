@@ -693,10 +693,15 @@ DEADLINE_TERMS = [
     ("by deadline", "items done by then in that share of futures"),
     ("all done%", "futures that finish every item by then"),
 ]
+GROWTH_TERMS = [("joined/week", "issues joined minus left, mean per week")]
 
 
-def _forecast_view(deadline: bool) -> output.View:
-    terms = FORECAST_TERMS + (DEADLINE_TERMS if deadline else [])
+def _forecast_view(deadline: bool, growth: bool) -> output.View:
+    terms = [
+        *FORECAST_TERMS,
+        *(DEADLINE_TERMS if deadline else []),
+        *(GROWTH_TERMS if growth else []),
+    ]
     return output.View(
         "Forecast",
         "weeks, {items} items, resolved {history[since]:%Y-%m-%d} → {history[through]:%Y-%m-%d}",
@@ -732,6 +737,14 @@ def forecast_command(
             help="Also say what is done by this date, YYYY-MM-DD, and the chance of all of it.",
         ),
     ] = None,
+    growth: Annotated[
+        bool,
+        typer.Option(
+            "--growth",
+            help="Also replay how the work grew each history week: issues created, or with "
+            "--epic, joined minus left.",
+        ),
+    ] = False,
     type_: TypeOpt = None,
     label: LabelOpt = None,
     exclude_label: ExcludeLabelOpt = None,
@@ -760,6 +773,7 @@ def forecast_command(
     \b
     Examples
       jirastat forecast --epic ABC-100
+      jirastat forecast --epic ABC-100 --growth
       jirastat forecast --items 46 --deadline 2027-03-21
       jirastat forecast --items 46 --start 2027-01-11
       jirastat forecast --since 2026-08-09     longer history
@@ -777,17 +791,22 @@ def forecast_command(
         fmt = _output_format(fmt, as_json)
         prof = config.load_profile(profile)
         now = clock.now()
-        expr = build_filter(
-            types=type_ or (),
-            labels=label or (),
-            exclude_labels=exclude_label or (),
-            epics=epic or (),
-            assignees=assignee or (),
-            filter_names=filter_ or (),
-            named_filters=prof.filters,
-            where=where,
+        others = {
+            "types": type_ or (),
+            "labels": label or (),
+            "exclude_labels": exclude_label or (),
+            "assignees": assignee or (),
+            "filter_names": filter_ or (),
+            "named_filters": prof.filters,
+            "where": where,
+        }
+        flt = compile_filter(build_filter(**others, epics=epic or ()), now)
+        # Growth follows an epic by membership, so its filter leaves the epic out.
+        replayed = (
+            forecast.Growth(compile_filter(build_filter(**others), now), tuple(epic or ()))
+            if growth
+            else None
         )
-        flt = compile_filter(expr, now)
         window = build_window(since, until, None, now)
         with _open_store(prof) as store:
             window = _from_the_data(store, window)
@@ -799,9 +818,10 @@ def forecast_command(
                 items=items,
                 start=_forecast_date(start, "--start", now),
                 deadline=_forecast_date(deadline, "--deadline", now),
+                growth=replayed,
             )
         result.meta = {"profile": prof.name, **result.meta}
-        output.render(result, fmt, _forecast_view(deadline is not None))
+        output.render(result, fmt, _forecast_view(deadline is not None, growth))
 
 
 GROWTH_VIEW = output.View(

@@ -50,6 +50,7 @@ TABLE_HEADERS = {
     "chance": "chance%",
     "by_deadline": "by deadline",
     "per_week": "per week",
+    "joined_per_week": "joined/week",
     "history_weeks": "history weeks",
     "deadline_weeks": "weeks to deadline",
     "chance_all": "all done%",

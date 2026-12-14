@@ -8,9 +8,16 @@ import pytest
 from jirastat.filters.compile import compile_filter
 from jirastat.filters.options import Window, build_filter, build_window
 from jirastat.metrics import forecast
-from jirastat.metrics.forecast import ForecastError, at_least, items_within, weeks_to_finish, within
+from jirastat.metrics.forecast import (
+    ForecastError,
+    Week,
+    at_least,
+    items_within,
+    weeks_to_finish,
+    within,
+)
 
-from fixtures import GOLDEN_NOW, at, build_store
+from fixtures import GOLDEN_NOW, at, build_store, make_issue
 
 # Whole ISO weeks in the default history window (2025-01-01 to 2025-04-01):
 # 2025-01-06 to 2025-03-31, weeks W02 to W13, with resolutions in W04 (1), W07 (2), W11 (2).
@@ -18,21 +25,53 @@ GOLDEN_SAMPLES = [0, 0, 1, 0, 0, 2, 0, 0, 0, 2, 0, 0]
 
 
 def test_constant_throughput_finishes_in_exactly_items_over_rate_weeks():
-    weeks = weeks_to_finish([2], items=10, trials=50, rng=random.Random(1))
+    weeks = weeks_to_finish([Week(2, 0)], items=10, trials=50, rng=random.Random(1))
 
     assert weeks == [5] * 50
 
 
 def test_a_partial_last_week_counts_as_a_whole_week():
-    assert weeks_to_finish([3], items=10, trials=5, rng=random.Random(1)) == [4] * 5
+    assert weeks_to_finish([Week(3, 0)], items=10, trials=5, rng=random.Random(1)) == [4] * 5
 
 
 def test_nothing_left_needs_no_weeks():
-    assert weeks_to_finish([2], items=0, trials=3, rng=random.Random(1)) == [0, 0, 0]
+    assert weeks_to_finish([Week(2, 0)], items=0, trials=3, rng=random.Random(1)) == [0, 0, 0]
 
 
 def test_items_within_sums_one_draw_per_week():
-    assert items_within([2], weeks=3, trials=4, rng=random.Random(1)) == [6] * 4
+    assert items_within([Week(2, 0)], items=10, weeks=3, trials=4, rng=random.Random(1)) == [6] * 4
+
+
+def test_work_that_joins_each_week_slows_the_finish():
+    # 2 done and 1 joining a week leave 1 fewer a week: 10 items take 10 weeks.
+    assert weeks_to_finish([Week(2, 1)], items=10, trials=3, rng=random.Random(1)) == [10] * 3
+
+
+def test_work_that_joins_as_fast_as_it_is_done_never_finishes():
+    assert weeks_to_finish([Week(1, 1)], items=10, trials=3, rng=random.Random(1)) == [None] * 3
+
+
+def test_work_that_leaves_finishes_sooner():
+    # 1 done and 1 more leaving than joining: 2 fewer a week, so 10 items take 5 weeks.
+    assert weeks_to_finish([Week(1, -1)], items=10, trials=3, rng=random.Random(1)) == [5] * 3
+
+
+def test_a_simulated_week_replays_what_was_done_and_what_joined_in_the_same_past_week():
+    # Each past week leaves the items where they were. Drawn apart, 2 done could pair
+    # with 0 joined and finish the item.
+    past = [Week(2, 2), Week(0, 0)]
+
+    assert weeks_to_finish(past, items=1, trials=200, rng=random.Random(1)) == [None] * 200
+
+
+def test_items_by_a_deadline_stop_at_what_there_was_to_do():
+    # 3 done and 1 joining a week, for 3 weeks: 9 done, but only 4 + 3 existed.
+    assert items_within([Week(3, 1)], items=4, weeks=3, trials=2, rng=random.Random(1)) == [7, 7]
+
+
+def test_items_by_a_deadline_never_go_below_zero():
+    # More left than there was: nothing done, not a negative count.
+    assert items_within([Week(0, -2)], items=1, weeks=1, trials=2, rng=random.Random(1)) == [0, 0]
 
 
 def test_within_takes_the_weeks_that_enough_futures_finish_in():
@@ -58,8 +97,9 @@ def test_futures_that_never_finish_have_no_weeks():
 
 def test_higher_confidence_never_promises_sooner_or_more():
     rng = random.Random(7)
-    weeks = sorted(weeks_to_finish([0, 1, 3, 6], items=40, trials=2000, rng=rng))
-    items = sorted(items_within([0, 1, 3, 6], weeks=8, trials=2000, rng=rng))
+    past = [Week(done, 0) for done in (0, 1, 3, 6)]
+    weeks = sorted(weeks_to_finish(past, items=40, trials=2000, rng=rng))
+    items = sorted(items_within(past, items=40, weeks=8, trials=2000, rng=rng))
 
     assert [within(weeks, c) for c in forecast.CONFIDENCES] == sorted(
         within(weeks, c) for c in forecast.CONFIDENCES
@@ -76,22 +116,32 @@ def store(tmp_path_factory):
     s.close()
 
 
+def run_forecast(
+    store, *, since=None, until=None, items=None, start=None, deadline=None, growth=False, **filters
+):
+    """The forecast as the CLI runs it: --epic filters the items and the history on the
+    current epic, and --growth replays the epic's memberships among the other filters."""
+    flt = compile_filter(build_filter(**filters), GOLDEN_NOW)
+    window = build_window(since, until, None, GOLDEN_NOW)
+    others = {name: value for name, value in filters.items() if name != "epics"}
+    replayed = forecast.Growth(
+        compile_filter(build_filter(**others), GOLDEN_NOW), tuple(filters.get("epics", ()))
+    )
+    return forecast.run(
+        store,
+        flt,
+        window,
+        lambda: GOLDEN_NOW,
+        items=items,
+        start=start and at(start),
+        deadline=deadline and at(deadline),
+        growth=replayed if growth else None,
+    )
+
+
 @pytest.fixture
 def run(store):
-    def run_forecast(*, since=None, until=None, items=None, start=None, deadline=None, **filters):
-        flt = compile_filter(build_filter(**filters), GOLDEN_NOW)
-        window = build_window(since, until, None, GOLDEN_NOW)
-        return forecast.run(
-            store,
-            flt,
-            window,
-            lambda: GOLDEN_NOW,
-            items=items,
-            start=start and at(start),
-            deadline=deadline and at(deadline),
-        )
-
-    return run_forecast
+    return lambda **options: run_forecast(store, **options)
 
 
 def test_history_never_reaches_before_the_synced_data(run):
@@ -288,3 +338,122 @@ def test_a_deadline_counts_whole_days_when_now_has_a_time_of_day(store):
     # 2025-04-01 through 2025-04-14 is exactly two weeks.
     assert result.meta["summary"][0]["deadline_weeks"] == 2
     assert not any(note.startswith("deadline:") for note in result.meta["notes"])
+
+
+# growth -----------------------------------------------------------------------------------
+# Issues created per history week, W02 to W13: ABC-2 (01-10) in W02; ABC-1 and ABC-3 (02-01)
+# in W05; ABC-6 (02-15) in W07; ABC-4 (03-01) in W09; ABC-5 (03-03) in W10; ABC-7 and ABC-9
+# (03-20) in W12; ABC-10 (03-28) in W13. ABC-8 is from 2024. 9 joined, 5 resolved.
+GOLDEN_CREATED = [1, 0, 0, 2, 0, 1, 0, 1, 1, 0, 2, 1]
+
+
+@pytest.fixture(scope="module")
+def grown(store):
+    return run_forecast(store, items=3, growth=True)
+
+
+def test_growth_replays_the_issues_created_in_each_history_week(grown):
+    assert grown.meta["growth"] is True
+    assert grown.meta["joined"] == GOLDEN_CREATED
+    assert grown.meta["samples"] == GOLDEN_SAMPLES
+    assert grown.meta["summary"][0]["joined_per_week"] == pytest.approx(9 / 12)
+
+
+def test_the_growth_line_gives_the_spread_and_mean_of_what_joined(grown):
+    notes = grown.meta["notes"]
+
+    assert "growth: 0 to 2 joined a week, mean 0.8" in notes
+    assert "work grew as fast as it was done; many futures never finish" in notes
+    assert forecast.SCOPE_NOTE not in notes
+
+
+def test_work_that_outgrows_the_pace_mostly_never_finishes(grown):
+    # A week adds 1/3 of an item on average (9 joined, 5 done in 12 weeks), with a variance
+    # of 1.39, so about exp(-2 * 1/3 * 3 / 1.39) = 24% of futures ever clear 3 items.
+    assert [row["weeks"] for row in grown.rows] == [None] * 4
+    assert grown.meta["headline"] == ["All 3 + growth: 50% not in 10 years, 85% not in 10 years"]
+
+
+def test_with_a_deadline_the_growth_headline_counts_what_joins(run):
+    result = run(items=3, start="2025-04-07", deadline="2025-06-02", growth=True)
+    summary = result.meta["summary"][0]
+    weeks = {r["chance"]: r for r in result.rows}
+
+    assert result.meta["headline"] == [
+        f"{forecast.VERDICTS[result.meta['verdict']]} for 2025-06-02: "
+        f"{summary['chance_all'] * 100:.1f}% chance of all 3 + growth",
+        f"By then: 85% sure of at least {weeks[0.85]['by_deadline']} done",
+        f"All 3 + growth: 50% {forecast.finish_text(weeks[0.5]['finish'])}, "
+        f"85% {forecast.finish_text(weeks[0.85]['finish'])}",
+    ]
+
+
+def test_with_an_epic_growth_replays_what_joined_the_epic(run):
+    # ABC-100 gains ABC-2, created in it on 01-10 (W02), and ABC-4 on 03-01 (W09). It
+    # resolves as many, ABC-2 in W04 and ABC-4 in W11.
+    result = run(items=3, epics=("ABC-100",), growth=True)
+
+    assert result.meta["joined"] == [1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]
+    assert "growth: 0 to 1 joined a week, mean 0.2" in result.meta["notes"]
+    assert "work grew as fast as it was done; many futures never finish" in result.meta["notes"]
+
+
+def test_without_growth_nothing_joins(run):
+    result = run(items=3)
+
+    assert result.meta["growth"] is False
+    assert result.meta["joined"] is None
+    assert "joined_per_week" not in result.meta["summary"][0]
+    assert not any(note.startswith("growth:") for note in result.meta["notes"])
+
+
+PARENT = "IssueParentAssociation"
+
+
+def moves_issues():
+    """Moves in and out of ABC-100 inside the default history, W02 to W13 of 2025."""
+    return [
+        # in ABC-100 since before the history, resolved in W02
+        make_issue(
+            "ABC-1", "2024-12-02", epic="ABC-100", transitions=[("2025-01-07", "To Do", "Done")]
+        ),
+        # leaves ABC-100 for ABC-200 in W03, so the epic filter no longer finds it
+        make_issue(
+            "ABC-2",
+            "2024-12-03",
+            epic="ABC-200",
+            changes=[("2025-01-14", PARENT, "ABC-100", "ABC-200")],
+        ),
+        # joins ABC-100 in W04
+        make_issue(
+            "ABC-3", "2024-12-04", epic="ABC-100", changes=[("2025-01-21", PARENT, None, "ABC-100")]
+        ),
+        # a bug created in ABC-100 in W05
+        make_issue("ABC-4", "2025-01-28", "Bug", epic="ABC-100"),
+    ]
+
+
+@pytest.fixture(scope="module")
+def moves(tmp_path_factory):
+    s = build_store(tmp_path_factory.mktemp("moves") / "team.duckdb", moves_issues())
+    yield s
+    s.close()
+
+
+def test_epic_growth_counts_an_issue_that_left_for_another_epic(moves):
+    result = run_forecast(moves, items=1, epics=("abc-100",), growth=True)
+
+    assert result.meta["joined"] == [0, -1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    assert "growth: -1 to 1 joined a week, mean 0.1" in result.meta["notes"]
+
+
+def test_epic_growth_keeps_the_other_filters(moves):
+    result = run_forecast(moves, items=1, epics=("ABC-100",), types=("Story",), growth=True)
+
+    assert result.meta["joined"] == [0, -1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+
+def test_growth_without_an_epic_counts_the_issues_created(moves):
+    result = run_forecast(moves, items=1, growth=True)
+
+    assert result.meta["joined"] == [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]

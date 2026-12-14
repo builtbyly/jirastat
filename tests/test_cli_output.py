@@ -237,6 +237,7 @@ TABLE_COMMANDS = [
     ["issues", "--group-by", "label"],
     ["forecast"],
     ["forecast", "--items", "3", "--start", "2025-04-07", "--deadline", "2025-06-05"],
+    ["forecast", "--epic", "ABC-100", "--items", "3", "--deadline", "2025-06-05", "--growth"],
     ["growth"],
     ["growth", "--since", "2025-02-01", "--until", "2025-03-15"],
     ["fields"],
@@ -457,7 +458,7 @@ def test_forecast_json_carries_the_history_it_drew_from(cli, golden_env):
 def test_forecast_ends_with_its_legend_and_the_glossary(cli, golden_env):
     lines = table_lines(cli, *FORECAST)
 
-    assert lines[-7] == "assumes no new work joins the items; scope usually grows"
+    assert lines[-7] == "assumes no new work joins; --growth replays how it grew"
     assert lines[-6].startswith("chance%  ")
     assert lines[-3:] == [
         "",
@@ -495,6 +496,21 @@ def test_forecast_explains_the_deadline_columns_only_when_there_is_a_deadline(cl
 
     assert lines[-4].startswith("chance%  ")
     assert not any(line.startswith(("by deadline  ", "all done%  ")) for line in lines)
+
+
+def test_forecast_growth_shows_what_joined_a_week_in_its_inputs(cli, golden_env):
+    lines = table_lines(cli, "forecast", "--items", "3", "--growth")
+
+    assert cells(lines, "joined/week") == ["joined/week", "0.8"]
+    assert "growth: 0 to 2 joined a week, mean 0.8" in lines
+    assert "joined/week" not in "\n".join(table_lines(cli, "forecast", "--items", "3"))
+
+
+def test_forecast_help_offers_growth(cli):
+    text = cli("forecast", "--help", env={"COLUMNS": "80"}).stdout
+
+    assert "--growth" in text
+    assert "jirastat forecast --epic ABC-100 --growth" in text
 
 
 def test_forecast_rejects_a_date_it_cannot_read(cli, golden_env):

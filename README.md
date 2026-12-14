@@ -241,6 +241,7 @@ How many weeks a number of items takes, and how much a deadline allows, from a M
 
 ```sh
 jirastat forecast --epic ABC-100
+jirastat forecast --epic ABC-100 --growth
 jirastat forecast --items 46 --start 2027-01-11 --deadline 2027-03-21
 ```
 
@@ -252,7 +253,7 @@ By then: 85% sure of at least 10 done
 All 23 done: 50% by 2027-05-09, 85% by 2027-05-23
 ```
 
-Each row of the table reads as a chance: an 85% `chance%` row gives the weeks and the finish date by which 85% of the simulated futures are done, for 50, 70, 85 and 95%. The finish date is the last day of the last week, and a deadline counts its own day. With `--deadline` it adds the items done by then and, under the table, `all done%`, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. Weeks before the synced data stay out of it, and an `--until` after today is an error that suggests `--deadline`, since those weeks have not happened. A `history:` note gives the weeks, the slowest and busiest week and the mean: check it before you trust the table, because in a 12-week history one busy week shows up in about one draw in twelve. The forecast assumes the team keeps its pace and that no new work joins the items. It does not model holidays or scope growth, so leave room for both; `jirastat growth` shows how much epics grew after work on them started. `jirastat help metrics` explains the numbers.
+Each row of the table reads as a chance: an 85% `chance%` row gives the weeks and the finish date by which 85% of the simulated futures are done, for 50, 70, 85 and 95%. The finish date is the last day of the last week, and a deadline counts its own day. With `--deadline` it adds the items done by then and, under the table, `all done%`, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. Weeks before the synced data stay out of it, and an `--until` after today is an error that suggests `--deadline`, since those weeks have not happened. A `history:` note gives the weeks, the slowest and busiest week and the mean: check it before you trust the table, because in a 12-week history one busy week shows up in about one draw in twelve. The forecast assumes the team keeps its pace. Without `--growth` it also assumes that no new work joins the items, and its last note says so. With `--growth`, each simulated week also adds what joined the work in the same past week it drew: the issues created that match the filters, or with `--epic`, the issues that joined the epic minus those that left it, by membership, among the issues the other filters pick. An issue moved out of the epic counts as leaving. The headline then reads `All 23 + growth: …`, a `growth:` note gives the slowest and busiest week and the mean, the Inputs table adds `joined/week`, and JSON adds `meta.joined`. When as much joined as was resolved, a note warns that many futures never finish. An epic's first weeks often hold its breakdown into issues, which reads as growth that will not repeat; start the history after it with `--since`. The forecast does not model holidays, so leave room for them; `jirastat growth` shows how much epics grew after work on them started. `jirastat help metrics` explains the numbers.
 
 ### growth
 
@@ -379,5 +380,4 @@ More for contributors:
 
 ## Roadmap
 
-- **forecast --growth.** Add the growth that `jirastat growth` measures to a forecast's item count, instead of adjusting `--items` by hand.
 - **Later.** GitHub pull request and review data as a second source, business-day durations, charts, and a web UI that reads the JSON output or the DuckDB file.
