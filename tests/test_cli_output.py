@@ -454,14 +454,12 @@ def test_forecast_puts_the_headline_between_the_title_and_the_table(cli, golden_
     assert lines[1 : 1 + len(headline)] == headline
 
 
-def test_forecast_colors_only_the_verdict_and_only_in_a_color_terminal(cli, golden_env):
+def test_the_forecast_verdict_is_bold_and_never_a_traffic_light_color(cli, golden_env):
     colored = cli(*FORECAST, env={"COLUMNS": "200", "FORCE_COLOR": "1"}).stdout
     plain = cli(*FORECAST, env={"COLUMNS": "200", "NO_COLOR": "1"}).stdout
 
-    color = re.compile(r"\x1b\[[\d;]*3[0-7]m")  # a foreground color, not just bold headers
-    colored_lines = [i for i, line in enumerate(colored.splitlines()) if color.search(line)]
-    assert colored_lines == [1]
-    assert re.search(r"\x1b\[1;3[123]m(On track|At risk|Off track)\x1b\[0m for ", colored)
+    assert re.search(r"\x1b\[1m(On track|At risk|Off track)\x1b\[0m for ", colored)
+    assert not re.search(r"\x1b\[[\d;]*3[123]m", colored)  # no red, green or yellow
     assert "\x1b[" not in plain
 
 
@@ -488,3 +486,13 @@ def test_forecast_rejects_a_date_it_cannot_read(cli, golden_env):
 
 def test_forecast_explained_in_the_metrics_topic(cli):
     assert "forecast" in cli("help", "metrics").stdout
+
+
+def test_messages_start_with_a_colored_prefix_and_stay_plain_without_color(cli, golden_env):
+    colored = cli("cycle", "--group-by", "nope", env={"FORCE_COLOR": "1"})
+    plain = cli("cycle", "--group-by", "nope", env={"NO_COLOR": "1"})
+
+    assert colored.exit_code == plain.exit_code == 1
+    assert colored.stderr.startswith("\x1b[1;31merror:\x1b[0m ")
+    assert plain.stderr.startswith("error: --group-by must be one of")
+    assert "\x1b[" not in plain.stderr

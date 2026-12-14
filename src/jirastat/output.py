@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from jirastat import style
 from jirastat.metrics import Result
 
 
@@ -53,7 +54,8 @@ TABLE_HEADERS = {
     "chance": "chance%",
 }
 PERCENT = frozenset({"flow_efficiency", "share", "confidence", "chance"})
-VERDICT_STYLES = {"on_track": "bold green", "at_risk": "bold yellow", "off_track": "bold red"}
+SMALL_N = 5
+SMALL_N_NOTE = f"dim: under {SMALL_N} issues; percentiles rest on one or two"
 FLEX_MIN_WIDTH = 12
 FALLBACK_TERMINAL_SIZE = (160, 24)
 
@@ -118,47 +120,66 @@ def _cell(column: str, value: Any) -> str:
 
 def _table(result: Result, view: View) -> None:
     width = shutil.get_terminal_size(FALLBACK_TERMINAL_SIZE).columns
-    console = Console(width=width)
+    color = style.use_color()
     meta = result.meta
-    _line(console, _title(view, meta))
-    _headline(console, meta)
-    trailer = "no matching issues"
+    blocks: list[Any] = []
+    notes: list[str] = []
+    dimmed = False
     if result.rows:
-        table, hidden = _fitted_table(result.rows, width, view.flex, view.optional)
-        console.print(table)
-        trailer = ""
+        table, hidden, dimmed = _fitted_table(result.rows, width, view.flex, view.optional, color)
+        blocks.append(table)
         if hidden:
             plural = "s" if hidden > 1 else ""
-            trailer = f"{hidden} more column{plural} in a wider terminal or with --format csv"
-    if trailer:
-        _line(console, trailer)
+            notes.append(f"{hidden} more column{plural} in a wider terminal or with --format csv")
+    else:
+        notes.append("no matching issues")
     summary = meta.get("summary")
     if summary:
-        if trailer:
-            console.print()
-        _line(console, view.summary_title.format_map(meta))
-        console.print(
+        summary_table = (
             _key_value_table(summary[0])
             if len(summary) == 1
-            else _fitted_table(summary, width, None, ())[0]
+            else _fitted_table(summary, width, None, (), color)[0]
         )
+    if dimmed:
+        notes.append(SMALL_N_NOTE)
+    # A table that still does not fit prints at its full width and lets the terminal wrap
+    # the lines: a wrapped line is ugly, a cut number is wrong.
+    tables = [*blocks, *([summary_table] if summary else [])]
+    width = max([width, *(_measure(t) for t in tables)])
+    console = Console(
+        width=width,
+        color_system="standard" if color else None,
+        force_terminal=color,
+        highlight=False,
+    )
+    console.print(Text(_title(view, meta), style=style.HEADING))
+    _headline(console, meta)
+    for block in blocks:
+        console.print(block)
+    for note in notes:
+        console.print(style.typed(note))
+    if summary:
+        if notes:
+            console.print()
+        console.print(Text(view.summary_title.format_map(meta), style=style.HEADING))
+        console.print(summary_table)
     for line in [*meta.get("notes", []), *view.legend.splitlines()]:
-        _line(console, line)
+        console.print(style.typed(line))
+
+
+def _measure(table: Table) -> int:
+    """The narrowest the table can print without cutting what must not be cut."""
+    return Console(width=10_000).measure(table).minimum
 
 
 def _headline(console: Console, meta: dict) -> None:
-    """The answer in words under the title. Only a verdict gets color, and its words say
-    the same thing, so the line still reads in a pipe or under NO_COLOR."""
-    style = VERDICT_STYLES.get(meta.get("verdict", ""))
+    """The answer in words under the title. A verdict is bold, not colored: its words say
+    whether the deadline holds, and color never says good or bad."""
     for i, line in enumerate(meta.get("headline", [])):
         text = Text(line)
-        if i == 0 and style:
-            text.stylize(style, 0, line.index(" for "))
-        console.print(text, highlight=False, emoji=False)
-
-
-def _line(console: Console, text: str) -> None:
-    console.print(text, markup=False, highlight=False, emoji=False)
+        if i == 0 and "verdict" in meta:
+            text.stylize(style.HEADING, 0, line.index(" for "))
+        console.print(text, emoji=False)
 
 
 def _title(view: View, meta: dict) -> str:
@@ -177,10 +198,15 @@ def _window(meta: dict) -> str:
 
 
 def _fitted_table(
-    rows: list[dict], width: int, flex: str | None, optional: tuple[str, ...]
-) -> tuple[Table, int]:
-    """A table of the columns that fit `width`, dropping `optional` ones in order, and how
-    many it dropped. Only `flex` shrinks, down to FLEX_MIN_WIDTH, cutting text with …."""
+    rows: list[dict],
+    width: int,
+    flex: str | None,
+    optional: tuple[str, ...],
+    color: bool = False,
+) -> tuple[Table, int, bool]:
+    """A table of the columns that fit `width`, dropping `optional` ones in order, how many
+    it dropped, and whether it dimmed rows. Only `flex` shrinks, down to FLEX_MIN_WIDTH,
+    cutting text with …. In color, rows with n below SMALL_N are dimmed."""
     columns = _columns(rows)
     cells = {column: [_cell(column, row.get(column)) for row in rows] for column in columns}
     natural = {column: max(len(_header(column)), *map(len, cells[column])) for column in columns}
@@ -205,9 +231,15 @@ def _fitted_table(
             ratio=1 if expand and column == flex else None,
             min_width=needed[column],
         )
-    for index in range(len(rows)):
-        table.add_row(*(Text(cells[column][index]) for column in shown))
-    return table, len(columns) - len(shown)
+    dimmed = False
+    for index, row in enumerate(rows):
+        small = color and isinstance(row.get("n"), int) and row["n"] < SMALL_N
+        dimmed = dimmed or small
+        table.add_row(
+            *(Text(cells[column][index]) for column in shown),
+            style=style.UNTRUSTED if small else None,
+        )
+    return table, len(columns) - len(shown), dimmed
 
 
 def _table_width(widths: dict[str, int], shown: list[str]) -> int:

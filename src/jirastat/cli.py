@@ -19,7 +19,7 @@ from rich.progress import (
 )
 from rich.text import Text
 
-from jirastat import JirastatError, auth, clock, config, derive, output
+from jirastat import JirastatError, auth, clock, config, derive, output, style
 from jirastat.config import CHANGELOG_SOURCES, ConfigError, Profile
 from jirastat.filters.compile import compile_filter, parse_date
 from jirastat.filters.fields import FIELDS
@@ -98,7 +98,7 @@ def _reported_errors() -> Iterator[None]:
     try:
         yield
     except JirastatError as e:
-        typer.echo(f"error: {e}", err=True)
+        style.error(str(e))
         raise typer.Exit(1) from e
 
 
@@ -302,7 +302,7 @@ def init(
                 auth.save_token(email, token)
                 token_note = "API token saved to the keyring"
             except auth.AuthError as e:
-                typer.echo(f"warning: {e}", err=True)
+                style.warn(str(e))
 
         notes = [f"profile {profile!r} written to {config.config_path()}"]
         if made_default:
@@ -575,9 +575,6 @@ def help_command(
     target = root.command.get_command(root, name)
     if target is None:
         topics = ", ".join(TOPICS)
-        typer.echo(
-            f"error: no command or topic {name!r}; topics: {topics}; commands: jirastat help",
-            err=True,
-        )
+        style.error(f"no command or topic {name!r}; topics: {topics}; commands: jirastat help")
         raise typer.Exit(1)
     target.make_context(name, ["--help"], parent=root)
