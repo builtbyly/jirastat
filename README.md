@@ -292,7 +292,7 @@ Named filters may not mention `assignee`; pass `--assignee` on the command line 
 
 Tables follow these rules:
 
-- A title line names what the table shows, the unit and the window, such as `Cycle time (calendar days, resolved 2026-09-14 → 2026-12-13)`. Cells hold plain numbers with one decimal place, and `-` marks a missing value.
+- A title line names what the table shows, the unit and the window, such as `Cycle time (calendar days, resolved 2026-09-14 → 2026-12-13)`. In a narrow terminal the part in parentheses moves to its own line. A `--since` before the synced data shows as the day the data starts. Cells hold plain numbers with one decimal place, and `-` marks a missing value.
 - Headers are short in the table, such as `cycle`, `flow eff%` and `share%`. JSON and CSV use the field names, such as `cycle_time`, `flow_efficiency` and `share`. Ratio columns show percent in the table and keep the stored fraction in JSON and CSV.
 - Tables fit the terminal width. Keys, statuses, types, stages and numbers keep their full width. Only the `summary` column shrinks, and it ends in `…` when cut. When that is not enough, low-priority columns are left out, and a note says how many: `7 more columns in a wider terminal or with --format csv`. `issues` keeps `key`, `summary`, `status`, `cycle` and `age`, and leaves out the others in this order: `back-transitions`, `reopens`, `created`, `flow eff%`, `wait`, `active`, `stage`, `resolved`, `type`, `lead`.
 - A single-row summary, such as the throughput statistics or the rework totals, prints as a key/value table.

@@ -3,6 +3,7 @@ import os
 import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -236,7 +237,7 @@ def _metric_command(metric: Metric, view: output.View, windowed: bool = True):
             flt = compile_filter(expr, now)
             window = build_window(since, until, by, now)
             with _open_store(prof) as store:
-                _warn_before_data(store, window)
+                window = _from_the_data(store, window)
                 result = metric(store, flt, window, group_by, lambda: now)
             result.meta = {"profile": prof.name, **result.meta}
             output.render(result, fmt, view)
@@ -788,7 +789,7 @@ def forecast_command(
         flt = compile_filter(expr, now)
         window = build_window(since, until, None, now)
         with _open_store(prof) as store:
-            _warn_before_data(store, window)
+            window = _from_the_data(store, window)
             result = forecast.run(
                 store,
                 flt,
@@ -802,14 +803,16 @@ def forecast_command(
         output.render(result, fmt, _forecast_view(deadline is not None))
 
 
-def _warn_before_data(store: Store, window: Window) -> None:
-    """jirastat syncs a project's whole history, so an earlier --since finds nothing more."""
+def _from_the_data(store: Store, window: Window) -> Window:
+    """jirastat syncs a project's whole history, so an earlier --since finds nothing more:
+    warn, and start the window, and its title, on the day the data starts."""
     first = data_start(store)
-    if window.since is not None and first is not None and window.since < first:
-        style.warn(
-            f"--since {window.since:%Y-%m-%d} is before the synced data, "
-            f"which starts {first:%Y-%m-%d}"
-        )
+    if window.since is None or first is None or window.since >= first:
+        return window
+    style.warn(
+        f"--since {window.since:%Y-%m-%d} is before the synced data, which starts {first:%Y-%m-%d}"
+    )
+    return replace(window, since=first.replace(hour=0, minute=0, second=0, microsecond=0))
 
 
 def _forecast_date(text: str | None, flag: str, now: datetime) -> datetime | None:

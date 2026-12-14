@@ -619,3 +619,19 @@ def test_forecast_help_draws_the_history_and_the_future_around_today(cli):
 
     assert "--since ······· --until   │   --start ······ --deadline" in text
     assert "the weeks it learns from  │   the weeks it plays out" in text
+
+
+def test_a_title_too_wide_for_the_terminal_wraps_at_its_parenthesis(cli, golden_env):
+    narrow = table_lines(cli, "throughput", columns=56)
+    wide = table_lines(cli, "throughput")
+
+    assert narrow[:2] == ["Throughput", "(issues per week, resolved 2025-01-06 → 2025-03-30)"]
+    assert wide[0] == "Throughput (issues per week, resolved 2025-01-06 → 2025-03-30)"
+
+
+def test_a_since_before_the_synced_data_titles_the_window_from_the_data(cli, golden_env):
+    result = cli("cycle", "--since", "2024-06-01")
+
+    assert result.stdout.splitlines()[0] == (
+        "Cycle time (calendar days, resolved 2024-09-01 → 2025-04-01)"
+    )

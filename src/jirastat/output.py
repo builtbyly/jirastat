@@ -154,7 +154,8 @@ def _table(result: Result, view: View) -> None:
         force_terminal=color,
         highlight=False,
     )
-    console.print(Text(_title(view, meta), style=style.HEADING))
+    for line in _title_lines(view, meta, width):
+        console.print(Text(line, style=style.HEADING))
     _headline(console, meta)
     for block in blocks:
         console.print(block)
@@ -191,9 +192,15 @@ def _headline(console: Console, meta: dict) -> None:
         console.print(text, emoji=False)
 
 
-def _title(view: View, meta: dict) -> str:
+def _title_lines(view: View, meta: dict, width: int) -> list[str]:
+    """The title on one line, or, when it is wider than the terminal, broken before its
+    parenthesis, so the window never splits across lines."""
     details = [part for part in (view.unit.format_map(meta), _window(meta)) if part]
-    return f"{view.title} ({', '.join(details)})" if details else view.title
+    if not details:
+        return [view.title]
+    title, window = view.title, f"({', '.join(details)})"
+    one_line = f"{title} {window}"
+    return [one_line] if len(one_line) <= width else [title, window]
 
 
 def _window(meta: dict) -> str:
