@@ -11,13 +11,17 @@ Tests: `test_tables_fit_an_80_column_terminal_without_cutting_numbers` (ghstat),
 
 **Drop low-priority columns instead of squeezing them, and say so.** Each command lists its optional columns in the order they drop. Directly under the table, a note says `N more columns in a wider terminal or with --format csv`. Why: per-item lists, such as `prs` and `issues`, carry more fields than any terminal shows. Summaries belong in the terminal; the full list belongs in CSV.
 
-**Light borders.** `box.SIMPLE_HEAD`: a rule under the header and nothing else, no edge padding, and Rich's default colors only. Apart from a verdict (below), nothing hard-codes a color, so the output follows the terminal theme, respects `NO_COLOR` and stays plain in a pipe.
+**Light borders.** `box.SIMPLE_HEAD`: a rule under the header and nothing else, no edge padding, and Rich's default colors only. Only the palette (below) names styles, so the output follows the terminal theme, respects `NO_COLOR` and stays plain in a pipe.
+
+**One palette, in each tool's `style.py`.** Bold cyan for what you type, bold for structure, dim for rows not to trust, bold red for the `error:` prefix, yellow for the `warning:` prefix. Every style repeats something the text says, so plain output loses nothing. New styling takes a name from that file, never an inline color.
+
+**Three widths: 100+, 80 and 60 columns.** Tables never cut a number and drop columns in a fixed order; notes and help pages fit 60 columns; `--help` uses Typer's boxed panels at 100 columns or more and plain text below.
 
 **Help pages use two styles.** Bold for titles, headings and the terms you scan for; cyan for what you type, every `ghstat …` command and `--flag`, as Typer's own `--help` shows options. No color carries a judgment. Why: past two styles, color decorates instead of guiding.
 
 **Dim what is not to be trusted.** A row with `n` below 5 is dimmed, with the note `dim: under 5 PRs; percentiles rest on one or two of them`, and only in a color terminal. Dimming, not green and red: traffic-light colors read as good and bad, not as trust, and fail for colorblind readers. The `n` column keeps the meaning where there is no style. Why: an area with 2 pull requests printed p95 with the same weight as one with 12.
 
-**Color a verdict, and say it in words.** A forecast's headline starts with its verdict, `On track`, `At risk` or `Off track`, in bold green, yellow or red, and only in a color terminal. The verdict is good or bad news, the one case where traffic-light colors fit. The words carry it for colorblind readers, in a pipe and under `NO_COLOR`. Nothing else gets a color. Why: a forecast that says a deadline will slip has to be impossible to miss.
+**Say a verdict in words, in bold.** A forecast's headline starts with its verdict, `On track`, `At risk` or `Off track`, in bold. Color never says good or bad: green and red read as a judgment the tool cannot stand behind, and they vanish for colorblind readers, in a pipe and under `NO_COLOR`. Why: a forecast that says a deadline will slip has to be impossible to miss, and bold words do that everywhere.
 
 **A title line names what, the unit and the window.** The title is its own left-aligned line above the table, in the form `What (unit, window)`: `Cycle time (working hours, since 2026-09-13)`, `Throughput (issues per week, resolved 2026-09-14 → 2026-12-13)`. Units live in the title, not in the cells. A table that mixes units adds a `unit` column. Why: a number without its unit and period is not readable on its own. Rich's own table title is centered and wraps to the table's width, so it is not used.
 
@@ -51,6 +55,8 @@ Tests: `test_json_flag_matches_format_json` (ghstat); the `--format` tests in `t
 **JSON is for programs.** It holds the full field names and the stored values. jirastat's JSON is `{"meta": …, "data": [...]}`, with the window, filters and notes in `meta`.
 
 **Profiles and defaults cut typing.** The config holds a default scope or profile, so the bare command works. A `config` command, or `init` output, shows what was resolved.
+
+**The default window is the data you have, with one difference.** ghstat starts where its synced data starts. jirastat syncs a project's whole history, years of it, so its default is the last 90 days. In both, an earlier `--since` prints `warning: --since X is before the synced data, which starts Y`, and a per-week history leaves out weeks before the synced data and after today. Why: a week that was never synced, or has not happened yet, would count as a week with nothing done.
 
 **A window can close.** `--until` takes the same forms as `--since` and counts through the end of that day; the title then names both ends: `2026-08-09 to 2026-12-09`. Why: a number quoted in a planning post has to reproduce later.
 

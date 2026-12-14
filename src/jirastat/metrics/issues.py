@@ -34,7 +34,7 @@ def run(store: Store, flt: Compiled, window: Window, group_by: str | None, clock
     """The issues behind any number, with every derived field."""
     by = window.by or "resolved"
     bounded = window.since is not None or window.until is not None
-    effective = Window(window.since, window.until, by) if bounded else None
+    effective = Window(window.since, window.until, by, window.through) if bounded else None
     selection = select(flt, clock(), window=effective, group_by=group_by, date_field=by)
     columns = ", ".join(f'"{c}"' for c in COLUMNS)
     rows = selection.rows(

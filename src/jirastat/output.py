@@ -200,7 +200,8 @@ def _window(meta: dict) -> str:
     window = meta.get("window")
     if not window:
         return ""
-    since, until, by = window["since"], window["until"], meta["by"]
+    since, by = window["since"], meta["by"]
+    until = window.get("through") or window["until"]
     if since and until:
         return f"{by} {since:%Y-%m-%d} → {until:%Y-%m-%d}"
     return f"{by} since {since:%Y-%m-%d}" if since else f"{by} before {until:%Y-%m-%d}"

@@ -53,7 +53,13 @@ class Selection:
 def last_days(window: Window, now: datetime, default_by: str = "resolved") -> Window:
     """The window of a windowed metric: the given bounds, or the 90 days up to now."""
     until = window.until or now
-    return Window(window.since or until - DEFAULT_WINDOW, until, window.by or default_by)
+    since = window.since or until - DEFAULT_WINDOW
+    return Window(since, until, window.by or default_by, window.through)
+
+
+def data_start(store: Store) -> datetime | None:
+    """When the synced data starts: the earliest issue's creation."""
+    return store.scalar("SELECT min(created) FROM issues")
 
 
 def _group_expr(group_by: str | None, date_field: str) -> str:
@@ -103,7 +109,11 @@ def group_column(group_by: str | None) -> str:
 def base_meta(flt: Compiled, window: Window | None, by: str, group_by: str | None) -> dict:
     return {
         "filter": flt.text,
-        "window": {"since": window.since, "until": window.until} if window else None,
+        "window": (
+            {"since": window.since, "until": window.until, "through": window.through}
+            if window
+            else None
+        ),
         "by": by,
         "group_by": group_by,
         "counts": {},

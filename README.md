@@ -19,7 +19,7 @@ uv tool install .
 jirastat --help
 ```
 
-The help lists `init`, `sync`, `cycle`, `throughput`, `aging`, `rework`, `status-time`, `issues` and `fields`. To upgrade after pulling changes, run `uv tool install --force .`.
+The help lists `init`, `sync`, `cycle`, `throughput`, `aging`, `rework`, `status-time`, `issues`, `forecast`, `fields` and `help`. `jirastat help stages`, `metrics` and `forecast` explain the terms. To upgrade after pulling changes, run `uv tool install --force .`.
 
 ## Set Up a Profile
 
@@ -118,7 +118,7 @@ Durations are calendar days. Each issue's timeline starts at its creation, in it
 
 ## Commands
 
-Every metric command takes the same filter, window and grouping options. Run `jirastat <command> --help` for the full list.
+Every metric command takes the same filter, window and grouping options. Run `jirastat <command> help` or `jirastat <command> --help` for the full list.
 
 ### cycle
 
@@ -140,9 +140,12 @@ Cycle time (calendar days, resolved 2025-01-01 → 2025-04-01)
  active            4    5.8    5.5    7.1    7.7   days
  flow_efficiency   4   54.9   58.3   66.7   66.7   %
 
-1 resolved issue left out of cycle time: never entered an active stage
-pXX: XX% of issues took at most this long · n: issues counted
-Terms explained: jirastat help stages · jirastat help metrics
+1 resolved issue left out: never entered an active stage
+pXX  XX% of issues took at most this long
+n    issues counted
+
+How to use: jirastat cycle help
+Terms: jirastat help stages · metrics
 ```
 
 ### throughput
@@ -188,8 +191,11 @@ Rework totals
  reopens                1
  back-transitions       2
 
-rework: reopens + back-transitions · share%: reworked / issues
-Terms explained: jirastat help stages · jirastat help metrics
+rework  reopens + back-transitions
+share%  reworked / issues
+
+How to use: jirastat rework help
+Terms: jirastat help stages · metrics
 ```
 
 ### status-time
@@ -217,7 +223,7 @@ jirastat forecast --epic ABC-100
 jirastat forecast --items 46 --start 2027-01-11 --deadline 2027-03-21
 ```
 
-The first lines answer in words. With a deadline the first one starts with a verdict, colored in a color terminal: **On track** when the chance of finishing every item by then is 85% or more, **At risk** from 50%, **Off track** below 50%:
+The first lines answer in words. With a deadline the first one starts with a verdict, in bold: **On track** when the chance of finishing every item by then is 85% or more, **At risk** from 50%, **Off track** below 50%:
 
 ```
 Off track for 2027-03-21: 0.1% chance of finishing all 23 items
@@ -225,7 +231,7 @@ By then: 85% sure of at least 10 done
 All 23 done: 50% by 2027-05-10, 85% by 2027-05-24
 ```
 
-The table below lists, for 50, 70, 85 and 95% confidence, the weeks the items take and the finish date. With `--deadline` it adds the items done by then and, under the table, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. The forecast assumes the team keeps its pace and that no new work joins the items. It does not model holidays or scope growth, so leave room for both. `jirastat help metrics` explains the numbers.
+The table below lists, for 50, 70, 85 and 95% confidence, the weeks the items take and the finish date. With `--deadline` it adds the items done by then and, under the table, the chance of finishing every item. `--items` defaults to the open issues that match the filters, and `--start` to now. History is the whole ISO weeks in `--since`/`--until`, the last 90 days by default, filtered like the items. Weeks before the synced data or after today stay out of it. The forecast assumes the team keeps its pace and that no new work joins the items. It does not model holidays or scope growth, so leave room for both. `jirastat help metrics` explains the numbers.
 
 ### fields
 
@@ -261,7 +267,7 @@ Named filters may not mention `assignee`; pass `--assignee` on the command line 
 
 ## Windows and Grouping
 
-`--since` and `--until` take a date or a relative date and bound the window as `since <= date < until`. The window applies to `resolved` for `cycle`, `throughput`, `rework` and `status-time`, and defaults to the last 90 days. `issues` applies a window only when you pass `--since` or `--until`. `aging` takes no window. `--by created|resolved|updated` moves the window to another date field.
+`--since` and `--until` take a date or a relative date. An `--until` date counts through the end of that day, and the title shows that day. The window applies to `resolved` for `cycle`, `throughput`, `rework` and `status-time`, and defaults to the last 90 days. `issues` applies a window only when you pass `--since` or `--until`. `aging` takes no window. `--by created|resolved|updated` moves the window to another date field. The default is 90 days, not everything synced, because a sync fetches a project's whole history. A `--since` before the first synced issue prints a warning, since nothing earlier exists to count.
 
 `--group-by` takes one of `type`, `epic`, `label`, `assignee`, `week` or `month`. `week` uses ISO weeks and `month` calendar months of the window's date field, in UTC. An issue with several labels counts in each of its label groups, and the output notes how many issues did. Results are never grouped by assignee unless you ask.
 
@@ -283,8 +289,9 @@ Tables follow these rules:
 - Headers are short in the table, such as `cycle`, `flow eff%` and `share%`. JSON and CSV use the field names, such as `cycle_time`, `flow_efficiency` and `share`. Ratio columns show percent in the table and keep the stored fraction in JSON and CSV.
 - Tables fit the terminal width. Keys, statuses, types, stages and numbers keep their full width. Only the `summary` column shrinks, and it ends in `…` when cut. When that is not enough, low-priority columns are left out, and a note says how many: `7 more columns in a wider terminal or with --format csv`. `issues` keeps `key`, `summary`, `status`, `cycle` and `age`, and leaves out the others in this order: `back-transitions`, `reopens`, `created`, `flow eff%`, `wait`, `active`, `stage`, `resolved`, `type`, `lead`.
 - A single-row summary, such as the throughput statistics or the rework totals, prints as a key/value table.
-- Below each table come the notes, a one-line legend for its abbreviations, and a pointer to `jirastat help stages` and `jirastat help metrics`.
-- Colors are rich's defaults. They are off when the output is not a terminal or when `NO_COLOR` is set.
+- Below each table come the notes, a one-line legend for its abbreviations, and a pointer to the help pages, such as `jirastat help stages · metrics`.
+- Rows with fewer than 5 issues are dimmed: their percentiles rest on one or two values.
+- Styles come from one palette: cyan for what you type, bold for structure and verdicts, dim for rows not to trust. Color never says good or bad. Styles are off when the output is not a terminal or when `NO_COLOR` is set.
 
 Errors and warnings go to stderr as `error: …` or `warning: …`, and name the command that fixes them when there is one.
 

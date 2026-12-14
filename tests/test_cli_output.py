@@ -593,3 +593,20 @@ def test_options_name_a_placeholder_and_their_default():
         assert placeholder in text
     assert "Default: 90 days before --until" in text
     assert "Default: resolved" in text
+
+
+@pytest.mark.parametrize("command", ["cycle", "forecast"])
+def test_a_since_before_the_synced_data_warns(cli, golden_env, command):
+    result = cli(command, "--since", "2024-06-01", "--format", "json")
+
+    assert result.exit_code == 0, result.output
+    assert "warning: --since 2024-06-01 is before the synced data, which starts 2024-09-01" in (
+        result.stderr
+    )
+    assert "warning" not in cli(command, "--format", "json").stderr
+
+
+def test_the_title_shows_the_last_day_an_until_date_counts(cli, golden_env):
+    result = cli("issues", "--since", "2025-02-01", "--until", "2025-02-11")
+
+    assert "resolved 2025-02-01 → 2025-02-11" in result.stdout

@@ -1,8 +1,8 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from jirastat.filters.compile import parse_date
+from jirastat.filters.compile import ABSOLUTE_DATE, parse_date
 from jirastat.filters.fields import FilterError
 from jirastat.filters.parser import Compare, Expr, In, Not, all_of, fields_used, parse
 
@@ -14,6 +14,8 @@ class Window:
     since: datetime | None = None
     until: datetime | None = None
     by: str | None = None
+    # The last day counted when --until named a date: until is the midnight after it.
+    through: datetime | None = None
 
 
 def _one_of(field: str, values: Sequence[str]) -> Expr:
@@ -59,7 +61,10 @@ def _named(name: str, named_filters: dict[str, str]) -> Expr:
 def build_window(since: str | None, until: str | None, by: str | None, now: datetime) -> Window:
     if by is not None and by not in WINDOW_FIELDS:
         raise FilterError(f"--by must be one of {', '.join(WINDOW_FIELDS)}, got {by!r}")
-    return Window(_date(since, "--since", now), _date(until, "--until", now), by)
+    end = _date(until, "--until", now)
+    if end is not None and until is not None and ABSOLUTE_DATE.fullmatch(until):
+        return Window(_date(since, "--since", now), end + timedelta(days=1), by, end)
+    return Window(_date(since, "--since", now), end, by)
 
 
 def _date(text: str | None, flag: str, now: datetime) -> datetime | None:

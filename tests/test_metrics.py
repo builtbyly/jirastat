@@ -84,7 +84,11 @@ def test_cycle_statistics_over_the_default_90_day_window(run):
         "active": "days",
         "flow_efficiency": "%",
     }
-    assert result.meta["window"] == {"since": at("2025-01-01"), "until": GOLDEN_NOW}
+    assert result.meta["window"] == {
+        "since": at("2025-01-01"),
+        "until": GOLDEN_NOW,
+        "through": None,
+    }
     assert result.meta["by"] == "resolved"
 
 
@@ -178,6 +182,7 @@ def test_cycle_command_json(cli, golden_env):
     assert payload["meta"]["window"] == {
         "since": "2025-01-01T00:00:00+00:00",
         "until": "2025-04-01T00:00:00+00:00",
+        "through": None,
     }
     assert by_metric(payload["data"])["cycle"]["p85"] == pytest.approx(9.55)
 
@@ -223,13 +228,24 @@ def test_issues_window_applies_only_when_given(run):
 
     assert sorted(keys(resolved.rows)) == ["ABC-1", "ABC-2", "ABC-3", "ABC-4", "ABC-5"]
     assert keys(created.rows) == ["ABC-7", "ABC-9", "ABC-10"]
-    assert created.meta["window"] == {"since": at("2025-03-15"), "until": None}
+    assert created.meta["window"] == {
+        "since": at("2025-03-15"),
+        "until": None,
+        "through": None,
+    }
 
 
 def test_issues_until_bounds_the_window(run):
     result = run(issues.run, until="2025-02-01")
 
     assert keys(result.rows) == ["ABC-8", "ABC-2"]
+
+
+def test_issues_until_counts_through_that_day(run):
+    result = run(issues.run, since="2025-02-11", until="2025-02-11")
+
+    assert keys(result.rows) == ["ABC-1"]
+    assert result.meta["window"]["through"] == at("2025-02-11")
 
 
 def test_issues_show_age_for_open_active_issues(run):

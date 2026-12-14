@@ -5,13 +5,14 @@ import math
 import random
 import statistics
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from jirastat import JirastatError
 from jirastat.clock import Clock
 from jirastat.filters.compile import Compiled
 from jirastat.filters.options import Window
-from jirastat.metrics import Result, base_meta, last_days, select, throughput
+from jirastat.metrics import Result, base_meta, data_start, last_days, select, throughput
 from jirastat.store import Store
 
 CONFIDENCES = (0.5, 0.7, 0.85, 0.95)
@@ -91,9 +92,15 @@ def run(
         raise ForecastError(
             f"--deadline {deadline:%Y-%m-%d} must come after the start {start:%Y-%m-%d}"
         )
+    # The 90 days by default count back from today, even when --until is later.
+    if window.until is not None and window.until > now:
+        window = replace(window, until=now, through=None)
     recent = last_days(window, now)
     assert recent.since is not None and recent.until is not None
-    history = _whole_weeks(recent.since, recent.until)
+    first = data_start(store)
+    clamped = first is not None and first > recent.since
+    # Weeks before the synced data would read as weeks with nothing resolved.
+    history = _whole_weeks(max(recent.since, first) if first else recent.since, recent.until)
     samples = [r["issues"] for r in throughput.run(store, flt, history, None, clock).rows]
     if not any(samples):
         raise ForecastError(
@@ -105,6 +112,8 @@ def run(
     meta["window"] = None
     meta["history"] = {"since": history.since, "until": history.until}
     meta["samples"] = samples
+    if clamped:
+        meta["notes"].append(f"history starts with the synced data, {history.since:%Y-%m-%d}")
     meta["trials"], meta["seed"] = TRIALS, SEED
     if items is None:
         items = _open_items(store, flt, now)

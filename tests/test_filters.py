@@ -191,7 +191,14 @@ def test_window_parses_dates_and_relative_dates():
     window = build_window("2025-01-01", "-1d", "created", GOLDEN_NOW)
 
     assert window == Window(at("2025-01-01"), GOLDEN_NOW - timedelta(days=1), "created")
+    assert window.through is None
     assert build_window(None, None, None, GOLDEN_NOW) == Window()
+
+
+def test_an_until_date_counts_through_that_day():
+    window = build_window(None, "2025-02-11", None, GOLDEN_NOW)
+
+    assert (window.until, window.through) == (at("2025-02-12"), at("2025-02-11"))
 
 
 @pytest.mark.parametrize("since, by", [("yesterday", None), ("2025-01-01", "closed")])

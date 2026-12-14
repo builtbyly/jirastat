@@ -26,13 +26,14 @@ from jirastat import JirastatError, auth, clock, config, derive, output, style
 from jirastat.config import CHANGELOG_SOURCES, ConfigError, Profile
 from jirastat.filters.compile import compile_filter, parse_date
 from jirastat.filters.fields import FIELDS
-from jirastat.filters.options import build_filter, build_window
+from jirastat.filters.options import Window, build_filter, build_window
 from jirastat.jira.client import JiraClient, JiraError
 from jirastat.metrics import (
     Metric,
     Result,
     aging,
     cycle,
+    data_start,
     forecast,
     issues,
     rework,
@@ -235,6 +236,7 @@ def _metric_command(metric: Metric, view: output.View, windowed: bool = True):
             flt = compile_filter(expr, now)
             window = build_window(since, until, by, now)
             with _open_store(prof) as store:
+                _warn_before_data(store, window)
                 result = metric(store, flt, window, group_by, lambda: now)
             result.meta = {"profile": prof.name, **result.meta}
             output.render(result, fmt, view)
@@ -776,6 +778,7 @@ def forecast_command(
         flt = compile_filter(expr, now)
         window = build_window(since, until, None, now)
         with _open_store(prof) as store:
+            _warn_before_data(store, window)
             result = forecast.run(
                 store,
                 flt,
@@ -787,6 +790,16 @@ def forecast_command(
             )
         result.meta = {"profile": prof.name, **result.meta}
         output.render(result, fmt, _forecast_view(deadline is not None))
+
+
+def _warn_before_data(store: Store, window: Window) -> None:
+    """jirastat syncs a project's whole history, so an earlier --since finds nothing more."""
+    first = data_start(store)
+    if window.since is not None and first is not None and window.since < first:
+        style.warn(
+            f"--since {window.since:%Y-%m-%d} is before the synced data, "
+            f"which starts {first:%Y-%m-%d}"
+        )
 
 
 def _forecast_date(text: str | None, flag: str, now: datetime) -> datetime | None:

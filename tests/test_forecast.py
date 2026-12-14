@@ -94,6 +94,26 @@ def run(store):
     return run_forecast
 
 
+def test_history_never_reaches_before_the_synced_data(run):
+    result = run(since="2024-06-01", items=3)
+
+    # The first issue was created on Sunday 2024-09-01: history starts the Monday after.
+    assert result.meta["history"]["since"] == at("2024-09-02")
+    assert "history starts with the synced data, 2024-09-02" in result.meta["notes"]
+    assert not any("synced data" in note for note in run(items=3).meta["notes"])
+
+
+def test_history_stops_at_today(run):
+    result = run(since="2025-01-01", until="2025-06-30", items=3)
+
+    assert result.meta["history"]["until"] == at("2025-03-31")
+    assert result.meta["samples"] == GOLDEN_SAMPLES
+
+
+def test_a_future_until_alone_keeps_the_last_90_days(run):
+    assert run(until="2025-06-30", items=3).meta["history"] == run(items=3).meta["history"]
+
+
 def test_history_is_the_whole_weeks_of_the_window(run):
     result = run(items=3)
 
