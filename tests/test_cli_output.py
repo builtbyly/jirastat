@@ -13,7 +13,7 @@ from fixtures import build_store, golden_issues, golden_profile
 ALL_COMMANDS = [
     "init",
     "sync",
-    "cycle",
+    "cycle-time",
     "throughput",
     "aging",
     "rework",
@@ -22,8 +22,9 @@ ALL_COMMANDS = [
     "forecast",
     "growth",
     "fields",
+    "config",
 ]
-METRIC_COMMANDS = ["cycle", "throughput", "aging", "rework", "status-time", "issues"]
+METRIC_COMMANDS = ["cycle-time", "throughput", "aging", "rework", "status-time", "issues"]
 
 
 def json_output(result):
@@ -153,7 +154,7 @@ def test_unknown_where_field_prints_the_field_list(cli, golden_env):
 
 
 def test_profile_from_flag_then_env_then_default(cli, golden_env, tmp_path):
-    config.save_profile(golden_profile("other"))
+    config.save_profile(golden_profile("other"), config.config_path())
     build_store(config.store_path("other"), golden_issues()[:1]).close()
 
     default = json_output(cli("issues", "--json"))
@@ -188,7 +189,7 @@ def test_an_incomplete_profile_names_the_command_that_completes_it(cli, golden_e
 
 
 def test_missing_store_asks_for_a_sync(cli):
-    config.save_profile(golden_profile("empty"))
+    config.save_profile(golden_profile("empty"), config.config_path())
 
     result = cli("issues")
 
@@ -198,7 +199,7 @@ def test_missing_store_asks_for_a_sync(cli):
 
 def test_commands_rederive_when_stage_overrides_change(cli, golden_env):
     before = json_output(cli("issues", "--json", "--where", "back_transitions > 0"))
-    config.save_profile(golden_profile(stages={}))
+    config.save_profile(golden_profile(stages={}), config.config_path())
     after = json_output(cli("issues", "--json", "--where", "back_transitions > 0"))
 
     assert [r["key"] for r in before["data"]] == ["ABC-4", "ABC-5"]
@@ -210,7 +211,7 @@ def test_help_command_shows_the_overview_each_command_and_the_topics(cli):
     assert overview.exit_code == 0
     assert "status-time" in overview.stdout and "jirastat help stages" in overview.stdout
 
-    cycle = cli("help", "cycle")
+    cycle = cli("help", "cycle-time")
     assert cycle.exit_code == 0 and "--group-by" in cycle.stdout
 
     assert "queue" in cli("help", "stages").stdout
@@ -223,8 +224,8 @@ def test_help_command_shows_the_overview_each_command_and_the_topics(cli):
 
 TERMS = "Terms: jirastat help stages · metrics"
 TABLE_COMMANDS = [
-    ["cycle"],
-    ["cycle", "--group-by", "label"],
+    ["cycle-time"],
+    ["cycle-time", "--group-by", "label"],
     ["throughput"],
     ["throughput", "--group-by", "type"],
     ["aging"],
@@ -285,7 +286,7 @@ def test_the_aging_reference_note_fits_80_columns_with_large_numbers():
 @pytest.mark.parametrize(
     ("command", "title"),
     [
-        (["cycle"], "Cycle time (calendar days, resolved 2025-01-01 → 2025-04-01)"),
+        (["cycle-time"], "Cycle time (calendar days, resolved 2025-01-01 → 2025-04-01)"),
         (
             ["throughput", "--group-by", "month"],
             "Throughput (issues per month, resolved 2025-01-01 → 2025-03-31)",
@@ -313,7 +314,7 @@ def test_each_table_has_a_title_naming_what_the_unit_and_the_window(
 
 
 def test_cells_hold_numbers_at_one_decimal_without_unit_suffixes(cli, golden_env):
-    lines = table_lines(cli, "cycle")
+    lines = table_lines(cli, "cycle-time")
 
     assert cells(lines, "metric") == ["metric", "n", "mean", "p50", "p85", "p95", "unit"]
     assert cells(lines, "wait") == ["wait", "4", "4.8", "4.5", "6.1", "6.7", "days"]
@@ -410,7 +411,7 @@ def test_metric_tables_end_with_pointers_to_their_help_and_the_glossary(cli, gol
 
 
 def test_statistics_tables_explain_their_abbreviations_under_the_notes(cli, golden_env):
-    lines = table_lines(cli, "cycle")
+    lines = table_lines(cli, "cycle-time")
 
     assert lines[-6:-3] == [
         "1 resolved issue left out: never entered an active stage",
@@ -420,7 +421,7 @@ def test_statistics_tables_explain_their_abbreviations_under_the_notes(cli, gold
 
 
 def test_tables_carry_no_color_codes_when_piped(cli, golden_env):
-    assert "\x1b[" not in cli("cycle").stdout
+    assert "\x1b[" not in cli("cycle-time").stdout
 
 
 def test_a_numeric_column_with_only_missing_values_stays_right_aligned(cli, golden_env):
@@ -565,7 +566,7 @@ def test_forecast_rejects_a_date_it_cannot_read(cli, golden_env):
     result = cli("forecast", "--deadline", "next friday")
 
     assert result.exit_code == 1
-    assert "--deadline expects YYYY-MM-DD" in result.stderr
+    assert result.stderr == "error: --deadline 'next friday': use a date such as 2027-01-11\n"
 
 
 def test_forecast_explained_in_the_metrics_topic(cli):
@@ -573,12 +574,12 @@ def test_forecast_explained_in_the_metrics_topic(cli):
 
 
 def test_messages_start_with_a_colored_prefix_and_stay_plain_without_color(cli, golden_env):
-    colored = cli("cycle", "--group-by", "nope", env={"FORCE_COLOR": "1"})
-    plain = cli("cycle", "--group-by", "nope", env={"NO_COLOR": "1"})
+    colored = cli("cycle-time", "--group-by", "nope", env={"FORCE_COLOR": "1"})
+    plain = cli("cycle-time", "--group-by", "nope", env={"NO_COLOR": "1"})
 
     assert colored.exit_code == plain.exit_code == 1
     assert colored.stderr.startswith("\x1b[1;31merror:\x1b[0m ")
-    assert plain.stderr.startswith("error: --group-by must be one of")
+    assert plain.stderr.startswith("error: --group-by 'nope': choose one of type, epic")
     assert "\x1b[" not in plain.stderr
 
 
@@ -624,6 +625,14 @@ def test_command_help_works_in_both_orders_and_shows_examples(cli, command):
     assert f"jirastat {command}" in flag.stdout
 
 
+def test_cycle_still_runs_cycle_time_but_the_overview_lists_only_cycle_time(cli, golden_env):
+    overview = cli("--help", env={"COLUMNS": "80"}).stdout
+    names = [line.split()[0] for line in overview.splitlines() if line.startswith("  ")]
+
+    assert json_output(cli("cycle", "--json")) == json_output(cli("cycle-time", "--json"))
+    assert "cycle-time" in names and "cycle" not in names
+
+
 def test_the_overview_lists_every_command_with_its_whole_summary(cli):
     from jirastat.cli import app
 
@@ -652,24 +661,48 @@ def help_in_a_terminal(*args, columns):
 
 
 def test_help_is_boxed_in_a_wide_terminal_and_plain_in_a_narrow_one():
-    wide = help_in_a_terminal("cycle", "--help", columns=120)
-    narrow = help_in_a_terminal("cycle", "--help", columns=60)
+    wide = help_in_a_terminal("cycle-time", "--help", columns=120)
+    narrow = help_in_a_terminal("cycle-time", "--help", columns=60)
 
     assert "╭" in wide
     assert "╭" not in narrow
     assert max(len(line) for line in narrow.splitlines()) <= 60
 
 
+def test_every_help_page_fits_60_columns():
+    """In one subprocess, since each start-up costs more than the help it prints."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\nfrom jirastat.cli import app\nfor name in sys.argv[1:]:\n"
+        "    print('\\f' + name)\n    try:\n        app([name, '--help'], prog_name='jirastat')\n"
+        "    except SystemExit:\n        pass\n"
+    )
+    commands = [*ALL_COMMANDS, "help"]
+    env = {**os.environ, "COLUMNS": "60", "NO_COLOR": "1"}
+    result = subprocess.run(
+        [sys.executable, "-c", code, *commands], env=env, capture_output=True, text=True
+    )
+    pages = dict(page.split("\n", 1) for page in result.stdout.split("\f")[1:])
+
+    assert list(pages) == commands
+    for name, page in pages.items():
+        assert "Examples" in page, name
+        assert [line for line in page.splitlines() if len(line) > 60] == [], name
+
+
 def test_options_name_a_placeholder_and_their_default():
-    text = " ".join(help_in_a_terminal("cycle", "--help", columns=60).split())
+    text = " ".join(help_in_a_terminal("cycle-time", "--help", columns=60).split())
 
     for placeholder in ["--profile NAME", "--since WHEN", "--until WHEN", "--where EXPR"]:
         assert placeholder in text
-    assert "Default: 90 days before --until" in text
-    assert "Default: resolved" in text
+    assert "default: 90 days before --until" in text
+    assert "default: resolved" in text
 
 
-@pytest.mark.parametrize("command", ["cycle", "forecast", "growth"])
+@pytest.mark.parametrize("command", ["cycle-time", "forecast", "growth"])
 def test_a_since_before_the_synced_data_warns(cli, golden_env, command):
     result = cli(command, "--since", "2024-06-01", "--format", "json")
 
@@ -702,14 +735,14 @@ def test_a_title_too_wide_for_the_terminal_wraps_at_its_parenthesis(cli, golden_
 
 
 def test_a_since_before_the_synced_data_titles_the_window_from_the_data(cli, golden_env):
-    result = cli("cycle", "--since", "2024-06-01")
+    result = cli("cycle-time", "--since", "2024-06-01")
 
     assert result.stdout.splitlines()[0] == (
         "Cycle time (calendar days, resolved 2024-09-01 → 2025-04-01)"
     )
 
 
-@pytest.mark.parametrize("command", ["cycle", "forecast", "growth"])
+@pytest.mark.parametrize("command", ["cycle-time", "forecast", "growth"])
 def test_a_type_no_issue_has_names_the_types_there_are(cli, golden_env, command):
     result = cli(command, "--type", "Bgu")
 

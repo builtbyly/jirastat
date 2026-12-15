@@ -121,7 +121,7 @@ def run(
     now = clock()
     start = start or now
     if items is not None and items < 0:
-        raise ForecastError(f"--items must be 0 or more, got {items}")
+        raise ForecastError(f"--items {items}: use 0 or more")
     if deadline is not None and deadline <= start:
         raise ForecastError(
             f"--deadline {deadline:%Y-%m-%d} must come after the start {start:%Y-%m-%d}"

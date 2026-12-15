@@ -26,11 +26,13 @@ class OutputFormat(StrEnum):
 @dataclass(frozen=True)
 class View:
     """How a command's result reads as a table; JSON and CSV ignore it. `unit` and
-    `summary_title` may name keys of the result's meta, such as {bucket}."""
+    `summary_title` may name keys of the result's meta, such as {bucket}. With `wrap`, the
+    `flex` column wraps instead of ending in …."""
 
     title: str
     unit: str = ""
     flex: str | None = None
+    wrap: bool = False
     optional: tuple[str, ...] = ()
     summary_title: str = ""
     summary_optional: tuple[str, ...] = ()
@@ -143,7 +145,9 @@ def _table(result: Result, view: View) -> None:
     if brief and len(_columns(rows)) < 2:
         notes.append("")
     elif rows:
-        table, dropped, dimmed = _fitted_table(rows, width, view.flex, view.optional, color)
+        table, dropped, dimmed = _fitted_table(
+            rows, width, view.flex, view.optional, color, view.wrap
+        )
         blocks.append(table)
         notes += _hidden_note(len(dropped))
         hidden += dropped
@@ -272,10 +276,12 @@ def _fitted_table(
     flex: str | None,
     optional: tuple[str, ...],
     color: bool = False,
+    wrap: bool = False,
 ) -> tuple[Table, int, bool]:
     """A table of the columns that fit `width`, dropping `optional` ones in order, the
     columns it dropped, and whether it dimmed rows. Only `flex` shrinks, down to FLEX_MIN_WIDTH,
-    cutting text with …. In color, rows with n below SMALL_N are dimmed."""
+    cutting text with …, or with `wrap`, wrapping it. In color, rows with n below SMALL_N are
+    dimmed."""
     columns = _columns(rows)
     cells = {column: [_cell(column, row.get(column)) for row in rows] for column in columns}
     natural = {column: max(len(_header(column)), *map(len, cells[column])) for column in columns}
@@ -289,16 +295,21 @@ def _fitted_table(
         if column in shown:
             shown.remove(column)
     expand = flex in shown and _table_width(natural, shown) > width
+    # A column that wraps gets the room the others leave, so that its longest word, such as
+    # a path, cannot widen the table.
+    room = width - _table_width(natural, shown) + natural.get(flex, 0)
     table = Table(box=box.SIMPLE_HEAD, pad_edge=False, expand=expand)
     for column in shown:
         numeric = all(isinstance(row.get(column), int | float | None) for row in rows)
+        wraps = wrap and column == flex
         table.add_column(
             _header(column),
             justify="right" if numeric else "left",
-            no_wrap=True,
-            overflow="ellipsis",
+            no_wrap=not wraps,
+            overflow="fold" if wraps else "ellipsis",
             ratio=1 if expand and column == flex else None,
             min_width=needed[column],
+            max_width=max(needed[column], room) if wraps else None,
         )
     dimmed = False
     for index, row in enumerate(rows):

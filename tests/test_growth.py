@@ -243,7 +243,7 @@ def test_a_since_after_the_end_is_an_error(run):
 
 @pytest.fixture
 def growth_env(monkeypatch):
-    config.save_profile(golden_profile())
+    config.save_profile(golden_profile(), config.config_path())
     build_store(config.store_path("team"), growth_issues()).close()
     monkeypatch.setattr(clock, "now", lambda: GOLDEN_NOW)
 

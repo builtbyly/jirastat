@@ -86,9 +86,9 @@ def select(
     where: str = "TRUE",
 ) -> Selection:
     if group_by is not None and group_by not in GROUPINGS:
-        raise FilterError(f"--group-by must be one of {', '.join(GROUPINGS)}, got {group_by!r}")
+        raise FilterError(f"--group-by {group_by!r}: choose one of {', '.join(GROUPINGS)}")
     if date_field not in WINDOW_FIELDS:
-        raise FilterError(f"--by must be one of {', '.join(WINDOW_FIELDS)}, got {date_field!r}")
+        raise FilterError(f"--by {date_field!r}: choose one of {', '.join(WINDOW_FIELDS)}")
     params = Params(flt.params)
     conditions = [f"({flt.sql})", f"({where})"]
     if window is not None and window.since is not None:

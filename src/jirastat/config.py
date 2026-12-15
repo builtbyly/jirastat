@@ -41,20 +41,20 @@ def store_path(profile_name: str) -> Path:
     return _base_dir("XDG_DATA_HOME", ".local/share") / "jirastat" / f"{profile_name}.duckdb"
 
 
-def _read() -> dict:
-    path = config_path()
+def _read(path: Path) -> dict:
     if not path.exists():
         return {}
     with path.open("rb") as f:
         return tomllib.load(f)
 
 
-def load_profile(name: str | None = None) -> Profile:
-    data = _read()
+def load_profile(name: str | None, path: Path) -> Profile:
+    """The named profile in the config file at `path`, or its default_profile."""
+    data = _read(path)
     profiles = data.get("profiles", {})
-    name = name or os.environ.get("JIRASTAT_PROFILE") or data.get("default_profile")
+    name = name or data.get("default_profile")
     if not name:
-        raise ConfigError(f"no profile configured in {config_path()}; run `jirastat init`")
+        raise ConfigError(f"no profile configured in {path}; run `jirastat init`")
     if name not in profiles:
         known = ", ".join(sorted(profiles)) or "none"
         raise ConfigError(
@@ -111,10 +111,10 @@ SECTION_EXAMPLES = {
 }
 
 
-def save_profile(profile: Profile) -> bool:
-    """Write the profile; make it the default when it is the first one. Return whether it was.
-    Edits the file in place, so comments, the user's and jirastat's own, survive."""
-    path = config_path()
+def save_profile(profile: Profile, path: Path) -> bool:
+    """Write the profile to the config file at `path`; make it the default when it is the
+    first one. Return whether it was. Edits the file in place, so comments, the user's and
+    jirastat's own, survive."""
     doc = tomlkit.parse(path.read_text()) if path.exists() else _new_document()
     made_default = "default_profile" not in doc
     if made_default:

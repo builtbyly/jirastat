@@ -19,7 +19,7 @@ uv tool install .
 jirastat --help
 ```
 
-The help lists `init`, `sync`, `cycle`, `throughput`, `aging`, `rework`, `status-time`, `issues`, `forecast`, `growth`, `fields` and `help`. `jirastat help stages`, `metrics` and `forecast` explain the terms. To upgrade after pulling changes, run `uv tool install --force .`.
+The help lists `init`, `sync`, `cycle-time`, `throughput`, `aging`, `rework`, `status-time`, `issues`, `forecast`, `growth`, `fields`, `config` and `help`. `jirastat help stages`, `metrics` and `forecast` explain the terms. To upgrade after pulling changes, run `uv tool install --force .`.
 
 ## Set Up a Profile
 
@@ -34,7 +34,8 @@ jirastat init --profile team
 1. validates the credentials against `/rest/api/3/myself`;
 2. records the IDs of the fields named `Team` and `Epic Link`, when the site has them;
 3. prints every status with the stage it maps to by default;
-4. writes the profile to `~/.config/jirastat/config.toml` and makes it the default profile if it is the first one.
+4. writes the profile to `~/.config/jirastat/config.toml`, or the file `--config` names, and makes it the default profile if it is the first one;
+5. says where `sync` will store the issues.
 
 The token is never written to the config file. `jirastat` reads it from `JIRASTAT_API_TOKEN` first, then from the keyring (service `jirastat`, username = the profile email). For scripted setup, pass `--site`, `--email`, `--jql` and `--save-token` or `--no-save-token`, and export `JIRASTAT_API_TOKEN`.
 
@@ -68,6 +69,14 @@ clean = "not labels has security-auto and created >= -365d"
 ```
 
 Commands pick the profile from `--profile`, then `JIRASTAT_PROFILE`, then `default_profile`. Each profile has its own store at `~/.local/share/jirastat/<profile>.duckdb`. Both locations honor `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.
+
+Two options before the command point every command, `init` and `sync` included, at other files. `--config FILE`, or `JIRASTAT_CONFIG`, names the config file. `--db FILE`, or `JIRASTAT_DB`, names the store, whatever the profile:
+
+```sh
+jirastat --config ./team.toml --db ./team.duckdb sync
+```
+
+`jirastat config` shows what a command will use: the config file, the store, the profile and where it came from, the site, email, JQL, fields, stages and filters, and when the store last synced. For the API token it says only whether one is set and where it comes from, `JIRASTAT_API_TOKEN` or the keyring; it never prints the token.
 
 ### Stages
 
@@ -121,7 +130,7 @@ Durations are calendar days. Each issue's timeline starts at its creation, in it
 | `back_transitions` | Transitions from active to queue |
 | `age` | For open issues in an active stage: now minus the first entry into an active stage |
 
-`wait_time + active_time = lead_time` holds for every resolved issue. Time spent in done before a reopen counts as wait. An issue that never entered an active stage has no cycle time; `cycle` reports how many such issues it left out.
+`wait_time + active_time = lead_time` holds for every resolved issue. Time spent in done before a reopen counts as wait. An issue that never entered an active stage has no cycle time; `cycle-time` reports how many such issues it left out.
 
 Per epic, `growth` counts the issues that were in it at one moment and the moves in and out after it. An issue is in an epic from its creation under it, or from the change that moved it there, until the change that moved it out. Work on an epic starts when one of its issues is first in an active stage while in it.
 
@@ -139,15 +148,15 @@ Per epic, `growth` counts the issues that were in it at one moment and the moves
 
 ## Commands
 
-Every metric command takes the same filter, window and grouping options. Run `jirastat <command> help` or `jirastat <command> --help` for the full list.
+Every metric command takes the same filter, window and grouping options. Run `jirastat <command> help` or `jirastat <command> --help` for the full list. `--config` and `--db` go before any command; see [Set Up a Profile](#set-up-a-profile).
 
-### cycle
+### cycle-time
 
-One row per metric: `cycle`, `lead`, `wait` and `active` time in days, and `flow_efficiency` in percent. Each row gives `n`, `mean`, `p50`, `p85`, `p95` and `unit`, after a group column when you pass `--group-by`. Every row covers the resolved issues that entered an active stage. Percentiles use linear interpolation (DuckDB `quantile_cont`).
+`cycle`, the command's name before it matched ghstat's, still works and is left out of the help. One row per metric: `cycle`, `lead`, `wait` and `active` time in days, and `flow_efficiency` in percent. Each row gives `n`, `mean`, `p50`, `p85`, `p95` and `unit`, after a group column when you pass `--group-by`. Every row covers the resolved issues that entered an active stage. Percentiles use linear interpolation (DuckDB `quantile_cont`).
 
 ```sh
-jirastat cycle
-jirastat cycle --type Story --group-by month
+jirastat cycle-time
+jirastat cycle-time --type Story --group-by month
 ```
 
 ```text
@@ -165,7 +174,7 @@ Cycle time (calendar days, resolved 2025-01-01 → 2025-04-01)
 pXX  XX% of issues took at most this long
 n    issues counted
 
-How to use: jirastat cycle help
+How to use: jirastat cycle-time help
 Terms: jirastat help stages · metrics
 ```
 
@@ -299,6 +308,29 @@ The filters pick the member issues, and work start comes from those issues only.
 
 The fields that `--where` accepts, with their types.
 
+### config
+
+The resolved configuration as a key/value table; long values wrap. See [Set Up a Profile](#set-up-a-profile) for what it shows. `--profile` picks the profile to show, and the `profile` row says whether it came from `--profile`, `JIRASTAT_PROFILE` or `default_profile`.
+
+```text
+Configuration
+
+ key                value
+ ──────────────────────────────────────────────────────────────
+ config_file        /home/you/.config/jirastat/config.toml
+ database           /home/you/.local/share/jirastat/team.duckdb
+ profile            team, from default_profile
+ site               https://example.atlassian.net
+ email              you@example.com
+ api_token          set, from the keyring
+ jql                project = ABC
+ changelog_source   bulk
+ fields.team        customfield_NNNNN
+ stages.blocked     queue
+ filters            none
+ synced             2025-04-01 00:00 UTC
+```
+
 ## Filters
 
 Filters come in three tiers, and all of them combine with `and`.
@@ -306,7 +338,7 @@ Filters come in three tiers, and all of them combine with `and`.
 **Flags.** `--type`, `--epic` and `--assignee` match any of their repeated values. `--label` requires a label, and `--exclude-label` leaves one out; both repeat. A `--type` that no synced issue has is an error that lists the types there are, and `jirastat fields type` lists them with how many issues have each; `fields` does the same for `status`, `labels`, `assignee` and `epic`.
 
 ```sh
-jirastat cycle --type Bug --type Story --exclude-label spike
+jirastat cycle-time --type Bug --type Story --exclude-label spike
 ```
 
 **Expressions.** `--where` takes an expression over the fields that `jirastat fields` lists:
@@ -315,7 +347,7 @@ jirastat cycle --type Bug --type Story --exclude-label spike
 jirastat issues --where 'labels has backend and (cycle_time > 10d or reopens > 0)'
 jirastat issues --where 'status in ("In Progress", "In Review") and age > 1w'
 jirastat issues --where 'epic is empty and resolved is empty'
-jirastat cycle --where 'created >= 2025-01-01 and not epic = ABC-100'
+jirastat cycle-time --where 'created >= 2025-01-01 and not epic = ABC-100'
 ```
 
 Comparisons are `field op value` with `=`, `!=`, `<`, `<=`, `>` or `>=`, plus `field in (a, b)`, `field not in (a, b)` and `field has value` for the multi-valued `labels`. `field is empty` matches an issue with no value in that field (no labels, for `labels`; unresolved, for `resolved`), and `field is not empty` the rest. Combine them with `and`, `or`, `not` and parentheses. Quote values that contain spaces. Matches on `type`, `status`, `assignee` and `epic` ignore case; label matches are exact. Durations are written `12h`, `3d` or `2w`; dates are `YYYY-MM-DD` or relative to now, such as `-30d`. An unknown field fails with the list of known fields.
@@ -330,7 +362,7 @@ Named filters may not mention `assignee`; pass `--assignee` on the command line 
 
 ## Windows and Grouping
 
-`--since` and `--until` take a date or a relative date. An `--until` date counts through the end of that day, and the title shows that day. The window applies to `resolved` for `cycle`, `throughput`, `rework` and `status-time`, and defaults to the last 90 days. `issues` applies a window only when you pass `--since` or `--until`. `aging` takes no window, and `growth` counts from each epic's work start unless you pass `--since`. `--by created|resolved|updated` moves the window to another date field. The default is 90 days, not everything synced, because a sync fetches a project's whole history. A `--since` before the first synced issue prints a warning, since nothing earlier exists to count.
+`--since` and `--until` take a date or a relative date. An `--until` date counts through the end of that day, and the title shows that day. The window applies to `resolved` for `cycle-time`, `throughput`, `rework` and `status-time`, and defaults to the last 90 days. `issues` applies a window only when you pass `--since` or `--until`. `aging` takes no window, and `growth` counts from each epic's work start unless you pass `--since`. `--by created|resolved|updated` moves the window to another date field. The default is 90 days, not everything synced, because a sync fetches a project's whole history. A `--since` before the first synced issue prints a warning, since nothing earlier exists to count.
 
 `--group-by` takes one of `type`, `epic`, `label`, `assignee`, `week` or `month`. `week` uses ISO weeks and `month` calendar months of the window's date field, in UTC. An issue with several labels counts in each of its label groups, and the output notes how many issues did. Results are never grouped by assignee unless you ask.
 
@@ -350,13 +382,13 @@ Tables follow these rules:
 
 - A title line names what the table shows, the unit and the window, such as `Cycle time (calendar days, resolved 2026-09-14 → 2026-12-13)`. In a narrow terminal the part in parentheses moves to its own line. A `--since` before the synced data shows as the day the data starts. Cells hold plain numbers with one decimal place, and `-` marks a missing value.
 - Headers are short in the table, such as `cycle`, `flow eff%` and `share%`. JSON and CSV use the field names, such as `cycle_time`, `flow_efficiency` and `share`. Ratio columns show percent in the table and keep the stored fraction in JSON and CSV.
-- Tables fit the terminal width. Keys, statuses, types, stages and numbers keep their full width. Only the `summary` column shrinks, and it ends in `…` when cut. When that is not enough, low-priority columns are left out, and a note says how many: `7 more columns in a wider terminal or with --format csv`. `issues` keeps `key`, `summary`, `status`, `cycle` and `age`, and leaves out the others in this order: `back-transitions`, `reopens`, `created`, `flow eff%`, `wait`, `active`, `stage`, `resolved`, `type`, `lead`.
+- Tables fit the terminal width. Keys, statuses, types, stages and numbers keep their full width. Only the `summary` column shrinks, and it ends in `…` when cut; `config` wraps its long values instead. When that is not enough, low-priority columns are left out, and a note says how many: `7 more columns in a wider terminal or with --format csv`. `issues` keeps `key`, `summary`, `status`, `cycle` and `age`, and leaves out the others in this order: `back-transitions`, `reopens`, `created`, `flow eff%`, `wait`, `active`, `stage`, `resolved`, `type`, `lead`.
 - A single-row summary, such as the throughput statistics or the rework totals, prints as a key/value table.
 - Below each table come the notes, a one-line legend for its abbreviations, and a pointer to the help pages, such as `jirastat help stages · metrics`.
 - Rows with fewer than 5 issues are dimmed: their percentiles rest on one or two values.
 - Styles come from one palette: cyan for what you type, bold for structure and verdicts, dim for rows not to trust. Color never says good or bad. Styles are off when the output is not a terminal or when `NO_COLOR` is set.
 
-Errors and warnings go to stderr as `error: …` or `warning: …`, and name the command that fixes them when there is one.
+Errors and warnings go to stderr as `error: …` or `warning: …`, and name the command that fixes them when there is one. An option value jirastat cannot use reads `--group-by 'nope': choose one of …` or `--start 'friday': use a date such as 2027-01-11`.
 
 ## Querying the Store Directly
 

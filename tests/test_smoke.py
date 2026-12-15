@@ -5,7 +5,7 @@ from jirastat.cli import app
 COMMANDS = [
     "init",
     "sync",
-    "cycle",
+    "cycle-time",
     "throughput",
     "aging",
     "rework",
@@ -13,6 +13,7 @@ COMMANDS = [
     "issues",
     "growth",
     "fields",
+    "config",
 ]
 
 

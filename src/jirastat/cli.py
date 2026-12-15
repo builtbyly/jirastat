@@ -3,8 +3,9 @@ import os
 import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -88,26 +89,68 @@ app = typer.Typer(
     cls=_Group,
     no_args_is_help=True,
     add_completion=False,
-    help="Sync a Jira Cloud project into DuckDB and compute flow metrics offline.",
+    help="Measure how Jira issues move through their workflow.",
     epilog="Explain the terms: jirastat help stages · metrics · forecast",
 )
+
+
+@dataclass(frozen=True)
+class Paths:
+    """The files a command uses: the config file, and the store when --db names one."""
+
+    config: Path
+    db: Path | None
+
+    def store(self, profile: str) -> Path:
+        """The store of the profile: its own, unless --db names one."""
+        return self.db or config.store_path(profile)
+
+
+# The defaults the help shows. main() resolves an option the user left unset instead, so
+# --db follows each command's profile, and both follow the XDG directories of the moment.
+DB_DEFAULT = config.store_path("PROFILE")
+CONFIG_DEFAULT = config.config_path()
+
+
+@app.callback()
+def main(
+    ctx: typer.Context,
+    db: Annotated[
+        Path,
+        typer.Option("--db", metavar="FILE", envvar="JIRASTAT_DB", help="DuckDB database file."),
+    ] = DB_DEFAULT,
+    config_file: Annotated[
+        Path,
+        typer.Option(
+            "--config", metavar="FILE", envvar="JIRASTAT_CONFIG", help="Configuration file."
+        ),
+    ] = CONFIG_DEFAULT,
+) -> None:
+    ctx.obj = Paths(
+        config=config_file if _set_by(ctx, "config_file") else config.config_path(),
+        db=db if _set_by(ctx, "db") else None,
+    )
+
+
+def _set_by(ctx: typer.Context, name: str) -> str | None:
+    """Where the user set an option, --flag or env var, or None when they did not."""
+    source = ctx.get_parameter_source(name)
+    names = {"COMMANDLINE": "flag", "ENVIRONMENT": "env"}
+    return names.get(source.name) if source else None
+
 
 ProfileOpt = Annotated[
     str | None,
     typer.Option(
         "--profile",
         metavar="NAME",
-        help="Profile from the config. Default: $JIRASTAT_PROFILE, then default_profile.",
+        envvar="JIRASTAT_PROFILE",
+        help="A profile from the config; default: default_profile.",
     ),
 ]
 FormatOpt = Annotated[
     output.OutputFormat,
-    typer.Option(
-        "--format",
-        metavar="table|json|csv",
-        help="json is {meta, data}; csv is the rows, notes on stderr. Default: table.",
-        show_default=False,
-    ),
+    typer.Option("--format", metavar="table|json|csv", help="table, json or csv."),
 ]
 JsonOpt = Annotated[bool, typer.Option("--json", help="Same as --format json.")]
 TypeOpt = Annotated[
@@ -115,7 +158,7 @@ TypeOpt = Annotated[
     typer.Option(
         "--type",
         metavar="TYPE",
-        help="Issue type, such as Bug; `jirastat fields type` lists them. Repeat to match any.",
+        help="An issue type, such as Bug; repeat to match any; jirastat fields type lists them.",
     ),
 ]
 LabelOpt = Annotated[
@@ -123,7 +166,7 @@ LabelOpt = Annotated[
     typer.Option(
         "--label",
         metavar="LABEL",
-        help="Require a label; repeat to require all. `jirastat fields labels` lists them.",
+        help="Require a label; repeat to require all; jirastat fields labels lists them.",
     ),
 ]
 ExcludeLabelOpt = Annotated[
@@ -143,7 +186,7 @@ AssigneeOpt = Annotated[
     typer.Option(
         "--assignee",
         metavar="NAME",
-        help="Assignee display name; repeat to match any. `jirastat fields assignee` lists them.",
+        help="Assignee display name; repeat to match any; jirastat fields assignee lists them.",
     ),
 ]
 SinceOpt = Annotated[
@@ -151,7 +194,8 @@ SinceOpt = Annotated[
     typer.Option(
         "--since",
         metavar="WHEN",
-        help="Window start: YYYY-MM-DD or relative, such as -30d. Default: 90 days before --until.",
+        help="A date (2026-01-01), or days or weeks back (-30d, -6w); "
+        "default: 90 days before --until.",
     ),
 ]
 UntilOpt = Annotated[
@@ -159,7 +203,7 @@ UntilOpt = Annotated[
     typer.Option(
         "--until",
         metavar="WHEN",
-        help="Window end, through that day: YYYY-MM-DD or relative. Default: now.",
+        help="Last day to count, same forms as --since (2026-12-09, or -14d); default: today.",
     ),
 ]
 ByOpt = Annotated[
@@ -167,7 +211,7 @@ ByOpt = Annotated[
     typer.Option(
         "--by",
         metavar="created|resolved|updated",
-        help="The date the window applies to. Default: resolved.",
+        help="The date the window applies to; default: resolved.",
     ),
 ]
 WhereOpt = Annotated[
@@ -175,7 +219,7 @@ WhereOpt = Annotated[
     typer.Option(
         "--where",
         metavar="EXPR",
-        help="Filter expression over the fields that `jirastat fields` lists.",
+        help="A filter expression over the fields; jirastat fields lists them.",
     ),
 ]
 FilterOpt = Annotated[
@@ -191,7 +235,7 @@ GroupByOpt = Annotated[
     typer.Option(
         "--group-by",
         metavar="type|epic|label|assignee|week|month",
-        help="One block of rows per value. Default: no grouping.",
+        help="One block of rows per type, epic, label, assignee, week or month.",
     ),
 ]
 
@@ -225,10 +269,12 @@ def _output_format(fmt: output.OutputFormat, as_json: bool) -> output.OutputForm
 
 
 @contextmanager
-def _open_store(profile: Profile) -> Iterator[Store]:
-    path = config.store_path(profile.name)
+def _open_store(profile: Profile, paths: Paths) -> Iterator[Store]:
+    path = paths.store(profile.name)
     if not path.exists():
-        raise JirastatError(f"no data for profile {profile.name!r}; run `jirastat sync` first")
+        raise JirastatError(
+            f"no data for profile {profile.name!r} at {path}; run `jirastat sync` first"
+        )
     with Store(path) as store:
         derive.ensure_current(store, profile.stages)
         yield store
@@ -236,24 +282,26 @@ def _open_store(profile: Profile) -> Iterator[Store]:
 
 def _metric_command(metric: Metric, view: output.View, windowed: bool = True):
     def command(
+        ctx: typer.Context,
         profile: ProfileOpt = None,
-        fmt: FormatOpt = output.OutputFormat.TABLE,
-        as_json: JsonOpt = False,
+        since: SinceOpt = None,
+        until: UntilOpt = None,
+        by: ByOpt = None,
         type_: TypeOpt = None,
         label: LabelOpt = None,
         exclude_label: ExcludeLabelOpt = None,
         epic: EpicOpt = None,
         assignee: AssigneeOpt = None,
-        since: SinceOpt = None,
-        until: UntilOpt = None,
-        by: ByOpt = None,
         where: WhereOpt = None,
         filter_: FilterOpt = None,
+        fmt: FormatOpt = output.OutputFormat.TABLE,
+        as_json: JsonOpt = False,
         group_by: GroupByOpt = None,
     ) -> None:
+        paths: Paths = ctx.obj
         with _reported_errors():
             fmt = _output_format(fmt, as_json)
-            prof = config.load_profile(profile)
+            prof = config.load_profile(profile, paths.config)
             now = clock.now()
             expr = build_filter(
                 types=type_ or (),
@@ -267,7 +315,7 @@ def _metric_command(metric: Metric, view: output.View, windowed: bool = True):
             )
             flt = compile_filter(expr, now)
             window = build_window(since, until, by, now)
-            with _open_store(prof) as store:
+            with _open_store(prof, paths) as store:
                 _check_types(store, type_)
                 window = _from_the_data(store, window)
                 result = metric(store, flt, window, group_by, lambda: now)
@@ -288,17 +336,21 @@ WINDOW_PARAMETERS = ("since", "until", "by")
 
 METRIC_HELP: dict[str, tuple[str, str, bool]] = {
     # name: (short help, help with examples, whether a --since/--until window applies)
-    "cycle": (
+    "cycle-time": (
         "How long issues take, per metric.",
         """How long issues take: n, mean and percentiles of cycle,
 lead, wait and active time, and flow efficiency.
 
 \b
 Examples
-  jirastat cycle
-  jirastat cycle --group-by type      per issue type
-  jirastat cycle --since 2026-01-01 --until 2026-03-31
-  jirastat cycle --epic ABC-100 --format csv
+  jirastat cycle-time
+  jirastat cycle-time --group-by type     per issue type
+  jirastat cycle-time --since 2026-01-01
+                      --until 2026-03-31
+  jirastat cycle-time --epic ABC-100 --format csv
+
+\b
+Terms: jirastat help stages, metrics.
 """,
         True,
     ),
@@ -336,7 +388,7 @@ Examples
 Examples
   jirastat rework
   jirastat rework --group-by type
-  jirastat rework --by created      issues created in the window
+  jirastat rework --by created            by creation date
 """,
         True,
     ),
@@ -361,7 +413,7 @@ Pass the same options as the metric to see its issues.
 Examples
   jirastat issues --where 'cycle_time > 2w'
   jirastat issues --epic ABC-100 --format csv > abc.csv
-  jirastat issues --since -30d      resolved in 30 days
+  jirastat issues --since -30d            the last 30 days
 """,
         True,
     ),
@@ -369,14 +421,14 @@ Examples
 
 
 METRICS: dict[str, tuple[Metric, str, output.View]] = {
-    "cycle": (
+    "cycle-time": (
         cycle.run,
         "n, mean, p50, p85 and p95 of cycle, lead, wait and active time and flow efficiency.",
         output.View(
             "Cycle time",
             "calendar days",
             optional=("mean",),
-            legend=_legend(STATS_TERMS, "cycle"),
+            legend=_legend(STATS_TERMS, "cycle-time"),
         ),
     ),
     "throughput": (
@@ -471,13 +523,16 @@ METRICS: dict[str, tuple[Metric, str, output.View]] = {
 
 @app.command(short_help="Create a profile.")
 def init(
+    ctx: typer.Context,
     profile: Annotated[
         str,
         typer.Option("--profile", metavar="NAME", help="Name of the profile to write."),
     ] = "default",
     site: Annotated[
         str | None,
-        typer.Option("--site", metavar="URL", help="Such as https://example.atlassian.net."),
+        typer.Option(
+            "--site", metavar="URL", help="The Jira site, such as https://example.atlassian.net."
+        ),
     ] = None,
     email: Annotated[
         str | None, typer.Option("--email", metavar="EMAIL", help="Atlassian account email.")
@@ -490,7 +545,7 @@ def init(
         bool | None,
         typer.Option(
             "--save-token/--no-save-token",
-            help="Save the API token to the keyring. Default: ask.",
+            help="Save the API token to the keyring; default: ask.",
             show_default=False,
         ),
     ] = None,
@@ -498,14 +553,16 @@ def init(
     as_json: JsonOpt = False,
 ) -> None:
     """Create a profile: validate credentials, discover fields and statuses. Prompts for
-    anything not given; the token comes from $JIRASTAT_API_TOKEN or a prompt.
+    anything not given; the token comes from JIRASTAT_API_TOKEN or a prompt.
 
     \b
     Examples
       jirastat init
-      jirastat init --profile team --site https://example.atlassian.net
+      jirastat init --profile team
+                    --site https://example.atlassian.net
       jirastat init --jql 'project = ABC' --no-save-token
     """
+    paths: Paths = ctx.obj
     with _reported_errors():
         fmt = _output_format(fmt, as_json)
         site = _normalize_site(site or typer.prompt("Jira site", err=True))
@@ -528,7 +585,7 @@ def init(
             statuses = client.statuses()
 
         try:
-            existing = config.load_profile(profile)
+            existing = config.load_profile(profile, paths.config)
         except ConfigError:
             existing = None
         made_default = config.save_profile(
@@ -545,7 +602,8 @@ def init(
                 },
                 stages=existing.stages if existing else {},
                 filters=existing.filters if existing else {},
-            )
+            ),
+            paths.config,
         )
         token_note = f"API token not saved; set {auth.ENV_VAR} before `jirastat sync`"
         if save_token:
@@ -555,10 +613,11 @@ def init(
             except auth.AuthError as e:
                 style.warn(str(e))
 
-        notes = [f"profile {profile!r} written to {config.config_path()}"]
+        notes = [f"profile {profile!r} written to {paths.config}"]
         if made_default:
             notes.append(f"{profile!r} is the default profile")
         notes.append(token_note)
+        notes.append(f"`jirastat sync` fetches the issues into {paths.store(profile)}")
         notes.append("edit [profiles.<name>.stages] in the config to override a status's stage")
         rows = [
             {
@@ -577,8 +636,9 @@ def _normalize_site(site: str) -> str:
     return site if site.startswith(("https://", "http://")) else f"https://{site}"
 
 
-@app.command(short_help="Fetch issues into the store.")
+@app.command(short_help="Fetch or update issues.")
 def sync(
+    ctx: typer.Context,
     profile: ProfileOpt = None,
     full: Annotated[
         bool, typer.Option("--full", help="Empty the store and fetch everything.")
@@ -588,30 +648,34 @@ def sync(
         typer.Option(
             "--changelog-source",
             metavar="bulk|per-issue",
-            help="How to fetch changelogs. Default: the profile's changelog_source.",
+            help="How to fetch changelogs; default: the profile's changelog_source.",
         ),
     ] = None,
     fmt: FormatOpt = output.OutputFormat.TABLE,
     as_json: JsonOpt = False,
 ) -> None:
-    """Fetch issues and changelogs into the local store: only what changed since the last
-    sync, unless --full.
+    """Fetch or update the issues of a profile, with their changelogs: only what changed
+    since the last sync, unless --full.
 
     \b
     Examples
       jirastat sync
-      jirastat sync --full                start over
+      jirastat sync --full                    start over
       jirastat sync --profile team
     """
+    paths: Paths = ctx.obj
     with _reported_errors():
         fmt = _output_format(fmt, as_json)
         if changelog_source is not None and changelog_source not in CHANGELOG_SOURCES:
-            raise JirastatError(f"--changelog-source must be one of {', '.join(CHANGELOG_SOURCES)}")
-        prof = config.load_profile(profile)
+            raise JirastatError(
+                f"--changelog-source {changelog_source!r}: "
+                f"choose one of {', '.join(CHANGELOG_SOURCES)}"
+            )
+        prof = config.load_profile(profile, paths.config)
         token = auth.get_token(prof.email)
         started = clock.now()
         with (
-            Store(config.store_path(prof.name)) as store,
+            Store(paths.store(prof.name)) as store,
             JiraClient(prof.site, prof.email, token) as client,
             _sync_progress() as progress,
         ):
@@ -719,6 +783,12 @@ for _name, (_metric, _, _view) in METRICS.items():
     _short, _help, _windowed = METRIC_HELP[_name]
     app.command(_name, help=_help, short_help=_short)(_metric_command(_metric, _view, _windowed))
 
+# The name cycle-time had before it took ghstat's: hidden, so that old commands still work.
+_metric, _, _view = METRICS["cycle-time"]
+app.command("cycle", hidden=True, help=METRIC_HELP["cycle-time"][1])(
+    _metric_command(_metric, _view)
+)
+
 FORECAST_TERMS = [("chance%", "share of the 10,000 simulated futures")]
 DEADLINE_TERMS = [
     ("by deadline", "items done by then in that share of futures"),
@@ -747,21 +817,13 @@ def _forecast_view(deadline: bool, growth: bool) -> output.View:
 
 @app.command("forecast", short_help="When the open work is likely done.")
 def forecast_command(
-    profile: ProfileOpt = None,
-    fmt: FormatOpt = output.OutputFormat.TABLE,
-    as_json: JsonOpt = False,
+    ctx: typer.Context,
     items: Annotated[
         int | None,
         typer.Option(
             "--items",
             metavar="N",
-            help="Items to finish. Default: open issues matching the filters.",
-        ),
-    ] = None,
-    start: Annotated[
-        str | None,
-        typer.Option(
-            "--start", metavar="DATE", help="When the work starts: YYYY-MM-DD. Default: now."
+            help="How many issues are still to finish; default: the open issues the filters match.",
         ),
     ] = None,
     deadline: Annotated[
@@ -769,7 +831,15 @@ def forecast_command(
         typer.Option(
             "--deadline",
             metavar="DATE",
-            help="Also say what is done by this date, YYYY-MM-DD, and the chance of all of it.",
+            help="A deadline, 2027-03-21: how many are done by then, and the chance of all.",
+        ),
+    ] = None,
+    start: Annotated[
+        str | None,
+        typer.Option(
+            "--start",
+            metavar="DATE",
+            help="First day of the forecast, 2027-01-11; default: today.",
         ),
     ] = None,
     growth: Annotated[
@@ -780,30 +850,21 @@ def forecast_command(
             "--epic, joined minus left.",
         ),
     ] = False,
+    profile: ProfileOpt = None,
+    since: SinceOpt = None,
+    until: UntilOpt = None,
     type_: TypeOpt = None,
     label: LabelOpt = None,
     exclude_label: ExcludeLabelOpt = None,
     epic: EpicOpt = None,
     assignee: AssigneeOpt = None,
-    since: Annotated[
-        str | None,
-        typer.Option(
-            "--since",
-            metavar="WHEN",
-            help="History start, never before the synced data. Default: 90 days before --until.",
-        ),
-    ] = None,
-    until: Annotated[
-        str | None,
-        typer.Option(
-            "--until", metavar="WHEN", help="History end, through that day. Default: now."
-        ),
-    ] = None,
     where: WhereOpt = None,
     filter_: FilterOpt = None,
+    fmt: FormatOpt = output.OutputFormat.TABLE,
+    as_json: JsonOpt = False,
 ) -> None:
-    """When the open work is likely done, and what a deadline allows, from a replay of weekly
-    throughput.
+    """When will the open work be done, and how much of it by a deadline? Forecast from your
+    weekly throughput.
 
     \b
     Examples
@@ -811,7 +872,7 @@ def forecast_command(
       jirastat forecast --epic ABC-100 --growth
       jirastat forecast --items 46 --deadline 2027-03-21
       jirastat forecast --items 46 --start 2027-01-11
-      jirastat forecast --since 2026-08-09     longer history
+      jirastat forecast --since 2026-08-09    longer history
 
     \b
     The history and the forecast sit on either side of today:
@@ -822,9 +883,10 @@ def forecast_command(
     \b
     How it works: jirastat help forecast.
     """
+    paths: Paths = ctx.obj
     with _reported_errors():
         fmt = _output_format(fmt, as_json)
-        prof = config.load_profile(profile)
+        prof = config.load_profile(profile, paths.config)
         now = clock.now()
         others = {
             "types": type_ or (),
@@ -843,7 +905,7 @@ def forecast_command(
             else None
         )
         window = build_window(since, until, None, now)
-        with _open_store(prof) as store:
+        with _open_store(prof, paths) as store:
             _check_types(store, type_)
             window = _from_the_data(store, window)
             result = forecast.run(
@@ -880,9 +942,18 @@ GROWTH_VIEW = output.View(
 
 @app.command("growth", short_help="How much each epic grew.")
 def growth_command(
+    ctx: typer.Context,
     profile: ProfileOpt = None,
-    fmt: FormatOpt = output.OutputFormat.TABLE,
-    as_json: JsonOpt = False,
+    since: Annotated[
+        str | None,
+        typer.Option(
+            "--since",
+            metavar="WHEN",
+            help="Count every epic from this date (2026-10-01, or -30d) instead of from its "
+            "work start.",
+        ),
+    ] = None,
+    until: UntilOpt = None,
     type_: TypeOpt = None,
     label: LabelOpt = None,
     exclude_label: ExcludeLabelOpt = None,
@@ -893,17 +964,10 @@ def growth_command(
         ),
     ] = None,
     assignee: AssigneeOpt = None,
-    since: Annotated[
-        str | None,
-        typer.Option(
-            "--since",
-            metavar="WHEN",
-            help="Count from this date instead of each epic's work start.",
-        ),
-    ] = None,
-    until: UntilOpt = None,
     where: WhereOpt = None,
     filter_: FilterOpt = None,
+    fmt: FormatOpt = output.OutputFormat.TABLE,
+    as_json: JsonOpt = False,
 ) -> None:
     """How much each epic grew: the issues it held when work on it started, how many
     joined and left since, and how many it holds now. Use it to adjust a forecast's item
@@ -913,16 +977,17 @@ def growth_command(
     Examples
       jirastat growth
       jirastat growth --epic ABC-100
-      jirastat growth --since 2026-10-01     from a date
+      jirastat growth --since 2026-10-01      from a date
       jirastat growth --where 'type != Bug'
 
     Work on an epic starts when one of its issues first goes active while in it. The
     filters pick the member issues. An issue moved to an epic outside the synced issues
     counts as removed; an issue that left the synced JQL leaves no trace.
     """
+    paths: Paths = ctx.obj
     with _reported_errors():
         fmt = _output_format(fmt, as_json)
-        prof = config.load_profile(profile)
+        prof = config.load_profile(profile, paths.config)
         now = clock.now()
         expr = build_filter(
             types=type_ or (),
@@ -935,7 +1000,7 @@ def growth_command(
         )
         flt = compile_filter(expr, now)
         window = build_window(since, until, None, now)
-        with _open_store(prof) as store:
+        with _open_store(prof, paths) as store:
             _check_types(store, type_)
             window = _from_the_data(store, window)
             result = growth.run(store, flt, window, lambda: now, epics=epic or ())
@@ -960,12 +1025,13 @@ def _forecast_date(text: str | None, flag: str, now: datetime) -> datetime | Non
         return None
     value = parse_date(text, now)
     if value is None:
-        raise JirastatError(f"{flag} expects YYYY-MM-DD, got {text!r}")
+        raise JirastatError(f"{flag} {text!r}: use a date such as 2027-01-11")
     return value
 
 
 @app.command(short_help="Fields for --where, and their values.")
 def fields(
+    ctx: typer.Context,
     name: Annotated[
         str | None,
         typer.Argument(help="A text field, such as type, to list the values it has."),
@@ -983,12 +1049,13 @@ def fields(
       jirastat fields type
       jirastat fields status
       jirastat issues --where 'reopens > 0 and labels has api'
-      jirastat issues --where 'epic is empty and resolved is empty'
+      jirastat issues --where 'resolved is empty'
     """
+    paths: Paths = ctx.obj
     with _reported_errors():
         fmt = _output_format(fmt, as_json)
         if name is not None:
-            _field_values(name, profile, fmt)
+            _field_values(name, profile, paths, fmt)
             return
         rows = [
             {"name": f.name, "kind": f.kind, "type": f.type, "description": f.description}
@@ -999,15 +1066,15 @@ def fields(
         output.render(Result(rows, {"notes": notes}), fmt, view)
 
 
-def _field_values(name: str, profile: str | None, fmt: output.OutputFormat) -> None:
+def _field_values(name: str, profile: str | None, paths: Paths, fmt: output.OutputFormat) -> None:
     """The values a text field has in the synced issues, most common first."""
     text = [f.name for f in FIELDS.values() if f.type in ("string", "multi")]
     if name not in text:
         raise JirastatError(f"{name!r} is not a text field; pick one of {', '.join(text)}")
     field = FIELDS[name]
     value = f"unnest({field.sql})" if field.type == "multi" else field.sql
-    prof = config.load_profile(profile)
-    with _open_store(prof) as store:
+    prof = config.load_profile(profile, paths.config)
+    with _open_store(prof, paths) as store:
         rows = store.rows(
             f"SELECT value, count(*) AS issues FROM (SELECT {value} AS value "
             "FROM issue_view($1)) WHERE value IS NOT NULL AND value <> '' "
@@ -1018,32 +1085,84 @@ def _field_values(name: str, profile: str | None, fmt: output.OutputFormat) -> N
     output.render(Result(rows, {"notes": []}), fmt, output.View(f"Values of {name}", legend=legend))
 
 
-@app.command("help", short_help="Help for a command or topic.")
-def help_command(
+PROFILE_SOURCES = {"flag": "--profile", "env": "JIRASTAT_PROFILE", None: "default_profile"}
+TOKEN_SOURCES = {
+    auth.ENV_VAR: f"set, from {auth.ENV_VAR}",
+    "keyring": "set, from the keyring",
+    None: f"not set: set {auth.ENV_VAR}, or save one with `jirastat init`",
+}
+CONFIG_VIEW = output.View("Configuration", flex="value", wrap=True)
+
+
+@app.command("config", short_help="The resolved configuration.")
+def show_config(
     ctx: typer.Context,
-    name: Annotated[
-        str | None,
-        typer.Argument(help="A command such as cycle, or a topic: stages, metrics, forecast."),
-    ] = None,
+    profile: ProfileOpt = None,
+    fmt: FormatOpt = output.OutputFormat.TABLE,
+    as_json: JsonOpt = False,
 ) -> None:
-    """Show help for jirastat, for one command, or explain a topic: stages, metrics,
-    forecast.
+    """The resolved files, profile, site, JQL, fields, stages and filters, and where the
+    API token comes from. Never the token itself.
 
     \b
     Examples
-      jirastat help cycle
+      jirastat config
+      jirastat config --profile team
+      jirastat --config ./config.toml config
+    """
+    paths: Paths = ctx.obj
+    with _reported_errors():
+        fmt = _output_format(fmt, as_json)
+        prof = config.load_profile(profile, paths.config)
+        store = paths.store(prof.name)
+        synced = None
+        if store.exists():
+            with Store(store) as opened:
+                synced = opened.scalar("SELECT max(last_sync_started) FROM sync_state")
+        rows = {
+            "config_file": str(paths.config),
+            "database": str(store),
+            "profile": f"{prof.name}, from {PROFILE_SOURCES[_set_by(ctx, 'profile')]}",
+            "site": prof.site,
+            "email": prof.email,
+            "api_token": TOKEN_SOURCES[auth.token_source(prof.email)],
+            "jql": prof.jql,
+            "changelog_source": prof.changelog_source,
+        }
+        for section in config.SECTIONS:
+            values = getattr(prof, section)
+            rows.update({f"{section}.{k}": v for k, v in values.items()} or {section: "none"})
+        rows["synced"] = f"{synced:%Y-%m-%d %H:%M} UTC" if synced else "never"
+        data = [{"key": key, "value": value} for key, value in rows.items()]
+        output.render(Result(data, {"profile": prof.name, "notes": []}), fmt, CONFIG_VIEW)
+
+
+@app.command("help", short_help="Help for a command or a topic.")
+def help_command(
+    ctx: typer.Context,
+    command: Annotated[
+        str | None,
+        typer.Argument(help="A command such as cycle-time, or a topic: stages, metrics, forecast."),
+    ] = None,
+) -> None:
+    """Show help for jirastat, for one command, or explain a topic (stages, metrics,
+    forecast).
+
+    \b
+    Examples
+      jirastat help cycle-time
       jirastat help stages
     """
     root = ctx.parent
-    if name is None:
+    if command is None:
         typer.echo(root.get_help())
         raise typer.Exit()
-    if name in TOPICS:
-        Console(highlight=False).print(styled(name), end="")
+    if command in TOPICS:
+        Console(highlight=False).print(styled(command), end="")
         raise typer.Exit()
-    target = root.command.get_command(root, name)
+    target = root.command.get_command(root, command)
     if target is None:
         topics = ", ".join(TOPICS)
-        style.error(f"no command or topic {name!r}; topics: {topics}; commands: jirastat help")
+        style.error(f"no command or topic {command!r}; topics: {topics}; commands: jirastat help")
         raise typer.Exit(1)
-    target.make_context(name, ["--help"], parent=root)
+    target.make_context(command, ["--help"], parent=root)

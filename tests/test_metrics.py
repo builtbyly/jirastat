@@ -175,7 +175,7 @@ def test_cycle_honors_filters(run):
 
 
 def test_cycle_command_json(cli, golden_env):
-    result = cli("cycle", "--json")
+    result = cli("cycle-time", "--json")
 
     payload = json.loads(result.stdout)
     assert payload["meta"]["excluded_from_cycle"] == 1

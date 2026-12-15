@@ -33,7 +33,7 @@ Tests: `test_tables_fit_an_80_column_terminal_without_cutting_numbers` (ghstat),
 
 **Show a column only when it carries information.** For example, `repo` appears only when the report covers several repositories.
 
-**Naming.** Durations are singular (`review`, `cycle`, `age`) and counts are plural (`rounds`, `reopens`, `issues`). Commands that list things are plural (`prs`, `reviewers`, `issues`).
+**Naming.** Durations are singular (`review`, `cycle`, `age`) and counts are plural (`rounds`, `reopens`, `issues`). Commands that list things are plural (`prs`, `reviewers`, `issues`). A command that does the same job in both tools has the same name (`sync`, `cycle-time`, `throughput`, `forecast`, `config`, `help`). A renamed command keeps its old name as a hidden alias, so old commands still work.
 
 ## Notes, legends and help
 
@@ -45,6 +45,9 @@ Tests: `test_tables_fit_an_80_column_terminal_without_cutting_numbers` (ghstat),
 
 **Jargon stays, and the glossary explains it.** Metric names follow the industry (pickup, cycle time, flow efficiency). Each stats table ends with one pointer line, `Terms explained: <tool> help <topic> · <tool> help <topic>`. Why: in-table explanations, such as a pipeline line or a from → to column, crowded the tables and still left the names unclear.
 
+**Examples in a command's help:** real commands two spaces in, a comment of a few words starting at column 44, and a command too long for one line continued under its first option. Every line of a help page fits 60 columns.
+Tests: `test_every_help_page_fits_60_columns` (jirastat).
+
 **A `help` command, besides `--help`.** `<tool> help` prints the overview. `<tool> help COMMAND` matches `COMMAND --help`. `<tool> help TOPIC` prints a glossary page. An unknown name exits 1 with `error: no command or topic 'x'; topics: …; commands: <tool> help`. `help` is registered last, so it lists last. Topics: ghstat has `phases` and `stats`, and jirastat has `stages` and `metrics`.
 
 ## Options and output formats
@@ -52,9 +55,13 @@ Tests: `test_tables_fit_an_80_column_terminal_without_cutting_numbers` (ghstat),
 **`--format table|json|csv`, with `--json` as a plain short form.** Table is the default. `--json --format csv` fails with `error: --json and --format csv disagree; pick one`. Output never switches format on its own when piped.
 Tests: `test_json_flag_matches_format_json` (ghstat); the `--format` tests in `tests/test_cli_output.py` (jirastat).
 
+**Each option's help names its default.** Typer's `[default: table]` for a literal value, `; default: …` in words otherwise, and Typer's `[env var: …]` when an env var sets it. A command in option help is written plainly, without backticks: `; jirastat fields type lists them`.
+
 **JSON is for programs.** It holds the full field names and the stored values. jirastat's JSON is `{"meta": …, "data": [...]}`, with the window, filters and notes in `meta`.
 
-**Profiles and defaults cut typing.** The config holds a default scope or profile, so the bare command works. A `config` command, or `init` output, shows what was resolved.
+**`--config FILE` and `--db FILE` go before the command,** with `GHSTAT_CONFIG` and `GHSTAT_DB`, or `JIRASTAT_CONFIG` and `JIRASTAT_DB`, as env vars. Every command honors both, and `--help` shows each with its env var and default. jirastat's `--db` defaults to the profile's own store, shown as `PROFILE.duckdb`. Why: a second setup, for another team or a test, needs no edited files, and both tools find their files the same way.
+
+**Profiles and defaults cut typing.** The config holds a default scope or profile, so the bare command works. `config` shows what was resolved, as a key/value table: the files, the scope or profile, and every setting. It never prints a secret; jirastat says whether the API token is set and where it comes from.
 
 **The default window is the data you have, with one difference.** ghstat starts where its synced data starts. jirastat syncs a project's whole history, years of it, so its default is the last 90 days. In both, an earlier `--since` prints `warning: --since X is before the synced data, which starts Y`, and a per-week history leaves out weeks before the synced data. A forecast refuses an `--until` after today and names its deadline flag instead. Why: a week that was never synced, or has not happened yet, would count as a week with nothing done.
 
@@ -70,7 +77,7 @@ Tests: `test_json_flag_matches_format_json` (ghstat); the `--format` tests in `t
 
 ## Errors and warnings
 
-**On stderr, lowercase, naming the fix.** `error: …` exits 1. `warning: …` continues. Both name the command that fixes the problem when there is one, such as ``run `jirastat sync` first``. Typer's own usage errors keep Typer's format.
+**On stderr, lowercase, naming the fix.** `error: …` exits 1. `warning: …` continues. Both name the command that fixes the problem when there is one, such as ``run `jirastat sync` first``. An option value the tool cannot use reads `--slowest 'x': choose one of …` or `--start 'friday': use a date such as 2027-01-11`. Typer's own usage errors keep Typer's format.
 
 ## Wording
 

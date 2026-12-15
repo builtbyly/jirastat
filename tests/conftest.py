@@ -24,8 +24,8 @@ class MemoryKeyring(keyring.backend.KeyringBackend):
 def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
-    monkeypatch.delenv("JIRASTAT_PROFILE", raising=False)
-    monkeypatch.delenv("JIRASTAT_API_TOKEN", raising=False)
+    for name in ("JIRASTAT_PROFILE", "JIRASTAT_API_TOKEN", "JIRASTAT_CONFIG", "JIRASTAT_DB"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("COLUMNS", "200")
 
 
@@ -45,7 +45,7 @@ def golden_env(monkeypatch):
 
     from fixtures import GOLDEN_NOW, build_store, golden_profile
 
-    config.save_profile(golden_profile())
+    config.save_profile(golden_profile(), config.config_path())
     build_store(config.store_path("team")).close()
     monkeypatch.setattr(clock, "now", lambda: GOLDEN_NOW)
 

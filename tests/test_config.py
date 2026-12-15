@@ -39,38 +39,36 @@ def test_profile_round_trips_through_toml():
         filters={"clean": "not labels has security-auto"},
     )
 
-    config.save_profile(profile)
+    config.save_profile(profile, config.config_path())
 
-    assert config.load_profile("team") == profile
+    assert config.load_profile("team", config.config_path()) == profile
 
 
 def test_first_saved_profile_becomes_default():
-    assert config.save_profile(make_profile("first")) is True
-    assert config.save_profile(make_profile("second")) is False
+    assert config.save_profile(make_profile("first"), config.config_path()) is True
+    assert config.save_profile(make_profile("second"), config.config_path()) is False
 
-    assert config.load_profile().name == "first"
+    assert config.load_profile(None, config.config_path()).name == "first"
 
 
-def test_profile_resolution_prefers_flag_then_env_then_default(monkeypatch):
-    for name in ("a", "b", "c"):
-        config.save_profile(make_profile(name))
+def test_profile_resolution_prefers_the_name_then_the_default():
+    for name in ("a", "b"):
+        config.save_profile(make_profile(name), config.config_path())
 
-    assert config.load_profile().name == "a"
-    monkeypatch.setenv("JIRASTAT_PROFILE", "b")
-    assert config.load_profile().name == "b"
-    assert config.load_profile("c").name == "c"
+    assert config.load_profile(None, config.config_path()).name == "a"
+    assert config.load_profile("b", config.config_path()).name == "b"
 
 
 def test_unknown_profile_raises():
-    config.save_profile(make_profile("team"))
+    config.save_profile(make_profile("team"), config.config_path())
 
     with pytest.raises(ConfigError):
-        config.load_profile("other")
+        config.load_profile("other", config.config_path())
 
 
 def test_missing_config_raises():
     with pytest.raises(ConfigError):
-        config.load_profile()
+        config.load_profile(None, config.config_path())
 
 
 def test_invalid_stage_override_raises():
@@ -87,16 +85,16 @@ def test_invalid_stage_override_raises():
     )
 
     with pytest.raises(ConfigError, match="In Review"):
-        config.load_profile()
+        config.load_profile(None, config.config_path())
 
 
 def test_saving_keeps_other_profiles():
-    config.save_profile(make_profile("a"))
-    config.save_profile(make_profile("b", jql="project = XYZ"))
-    config.save_profile(make_profile("a", jql="project = NEW"))
+    config.save_profile(make_profile("a"), config.config_path())
+    config.save_profile(make_profile("b", jql="project = XYZ"), config.config_path())
+    config.save_profile(make_profile("a", jql="project = NEW"), config.config_path())
 
-    assert config.load_profile("a").jql == "project = NEW"
-    assert config.load_profile("b").jql == "project = XYZ"
+    assert config.load_profile("a", config.config_path()).jql == "project = NEW"
+    assert config.load_profile("b", config.config_path()).jql == "project = XYZ"
 
 
 def test_clock_now_is_timezone_aware_utc():
@@ -104,7 +102,7 @@ def test_clock_now_is_timezone_aware_utc():
 
 
 def test_a_new_config_explains_itself():
-    config.save_profile(make_profile())
+    config.save_profile(make_profile(), config.config_path())
     text = config.config_path().read_text()
 
     assert "# used without --profile or JIRASTAT_PROFILE" in text
@@ -117,24 +115,26 @@ def test_a_new_config_explains_itself():
 
 
 def test_saving_keeps_the_users_comments_and_edits():
-    config.save_profile(make_profile(stages={"Blocked": "queue"}))
+    config.save_profile(make_profile(stages={"Blocked": "queue"}), config.config_path())
     path = config.config_path()
     path.write_text(
         path.read_text().replace('Blocked = "queue"', 'Blocked = "queue"  # waits on another team')
         + "\n# my note at the end\n"
     )
 
-    config.save_profile(make_profile(jql="project = NEW", stages={"Blocked": "queue"}))
+    config.save_profile(
+        make_profile(jql="project = NEW", stages={"Blocked": "queue"}), config.config_path()
+    )
     text = path.read_text()
 
     assert 'Blocked = "queue"  # waits on another team' in text
     assert "# my note at the end" in text
     assert "# what sync fetches" in text
-    assert config.load_profile("team").jql == "project = NEW"
+    assert config.load_profile("team", config.config_path()).jql == "project = NEW"
 
 
 def test_saving_removes_keys_the_profile_no_longer_has():
-    config.save_profile(make_profile(fields={"team": "customfield_NNNNN"}))
-    config.save_profile(make_profile(fields={}))
+    config.save_profile(make_profile(fields={"team": "customfield_NNNNN"}), config.config_path())
+    config.save_profile(make_profile(fields={}), config.config_path())
 
-    assert config.load_profile("team").fields == {}
+    assert config.load_profile("team", config.config_path()).fields == {}

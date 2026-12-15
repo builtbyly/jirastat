@@ -60,7 +60,7 @@ def _named(name: str, named_filters: dict[str, str]) -> Expr:
 
 def build_window(since: str | None, until: str | None, by: str | None, now: datetime) -> Window:
     if by is not None and by not in WINDOW_FIELDS:
-        raise FilterError(f"--by must be one of {', '.join(WINDOW_FIELDS)}, got {by!r}")
+        raise FilterError(f"--by {by!r}: choose one of {', '.join(WINDOW_FIELDS)}")
     end = _date(until, "--until", now)
     if end is not None and until is not None and ABSOLUTE_DATE.fullmatch(until):
         return Window(_date(since, "--since", now), end + timedelta(days=1), by, end)
@@ -73,6 +73,6 @@ def _date(text: str | None, flag: str, now: datetime) -> datetime | None:
     value = parse_date(text, now)
     if value is None:
         raise FilterError(
-            f"{flag} expects YYYY-MM-DD or a relative date such as -30d, got {text!r}"
+            f"{flag} {text!r}: use a date (2026-01-01), or days or weeks back (-30d, -6w)"
         )
     return value

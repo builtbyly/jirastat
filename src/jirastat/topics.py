@@ -80,8 +80,8 @@ issues is first active in it, or from --since:
     issues that are done now. A reopened issue loses it
     until it is done again.
   • An issue that reached done without ever being
-    active has no cycle time; cycle says how many it
-    left out.
+    active has no cycle time; cycle-time says how many
+    it left out.
   • Time in done before a reopen counts as wait.
   • Percentiles interpolate, so p85 can fall between
     two issues.

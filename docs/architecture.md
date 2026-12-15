@@ -20,9 +20,9 @@ Raw and derived data are separate so that a change in how jirastat reads the JSO
 
 | Module | Job |
 |---|---|
-| `cli.py` | Typer commands, options, help text, legends and the `help` command. Wires the others together; holds no metric logic. |
-| `config.py` | Profiles in `~/.config/jirastat/config.toml`, and the store path under `~/.local/share/jirastat/`. Writes with tomlkit, in place, so comments survive. |
-| `auth.py` | The API token: `JIRASTAT_API_TOKEN`, else the keyring. |
+| `cli.py` | Typer commands, options, help text, legends, and the `config` and `help` commands. `main`, the root callback, resolves the global `--config` and `--db` into a `Paths` in `ctx.obj`, which every command reads its files from. Wires the others together; holds no metric logic. |
+| `config.py` | Profiles in the config file the caller names (by default `~/.config/jirastat/config.toml`), and each profile's default store path under `~/.local/share/jirastat/`. Writes with tomlkit, in place, so comments survive. |
+| `auth.py` | The API token: `JIRASTAT_API_TOKEN`, else the keyring; `token_source` says which, without the token, for `config`. |
 | `clock.py` | `now()`, the one place tests freeze time. |
 | `jira/client.py` | HTTP to Jira Cloud: search with paging, statuses, fields, retries on 429 and 503. |
 | `jira/changelog.py` | Two ways to fetch changelogs: `bulk` (one call per batch of issues) and `per-issue`. |
@@ -33,7 +33,7 @@ Raw and derived data are separate so that a change in how jirastat reads the JSO
 | `metrics/` | One module per command. `__init__.py` holds `select()`, which applies a filter, a window and a grouping to `issue_view`, plus shared notes and `base_meta`. Each `run()` returns a `Result` of rows and meta. |
 | `metrics/forecast.py` | The Monte Carlo forecast; see [forecasting.md](forecasting.md). With `--growth` it also counts, per history week, the issues created or, with `--epic`, the joins and leaves in `epic_memberships`, in the same week buckets as throughput (`throughput.per_bucket`). |
 | `metrics/growth.py` | Scope growth per epic over `epic_memberships`: the issues at work start, the joins and leaves since, the issues now. `--epic` picks epics by membership here, so it is not part of the filter. |
-| `output.py` | Renders a `Result` as a table, JSON or CSV. A `View` says how a command reads as a table: title, unit, the column that shrinks, the columns that drop. |
+| `output.py` | Renders a `Result` as a table, JSON or CSV. A `View` says how a command reads as a table: title, unit, the column that shrinks or wraps, the columns that drop. |
 | `style.py` | The palette: one Rich style per job. |
 | `topics.py` | The glossary pages behind `jirastat help TOPIC`. |
 
@@ -47,8 +47,8 @@ Raw and derived data are separate so that a change in how jirastat reads the JSO
 
 ## A Metric Command
 
-1. `cli._metric_command` reads the profile and builds a filter (`filters.options.build_filter`) and a window (`build_window`).
-2. It opens the store, which rebuilds the derived tables if they are out of date, and warns when `--since` is before the synced data.
+1. `cli._metric_command` reads the profile from the config file in `ctx.obj` and builds a filter (`filters.options.build_filter`) and a window (`build_window`).
+2. It opens the store, the one `--db` names or else the profile's, which rebuilds the derived tables if they are out of date, and warns when `--since` is before the synced data.
 3. The metric's `run()` calls `metrics.select()`, which returns a CTE over `issue_view` with one row per issue and group. The metric adds its own SQL and returns a `Result`.
 4. `output.render` prints the `Result` with the command's `View`.
 
@@ -61,6 +61,8 @@ Raw and derived data are separate so that a change in how jirastat reads the JSO
 | A new metric command | a module in `metrics/`, a `View` and an entry in `cli.METRICS` and `cli.METRIC_HELP`, a topic line in `topics.py`. A command whose options differ from the shared set gets its own function, as `cli.forecast_command` and `cli.growth_command` do |
 | A column header, percent column or drop order | `output.TABLE_HEADERS`, `output.PERCENT`, the command's `View.optional` |
 | A style | `style.py`; nothing else names a color |
+| A global option, given before the command | `cli.main` and `cli.Paths`; commands read it from `ctx.obj` |
+| A row of `jirastat config` | `cli.show_config` |
 | How a status maps to a stage | `derive.stage_of`; the profile's `[stages]` overrides it |
 
 ## Constraints That Shape the Code

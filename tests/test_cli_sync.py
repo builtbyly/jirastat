@@ -13,7 +13,7 @@ TOKEN = {"JIRASTAT_API_TOKEN": "token"}
 
 @pytest.fixture
 def jira():
-    config.save_profile(golden_profile())
+    config.save_profile(golden_profile(), config.config_path())
     fake = FakeJira(golden_issues())
     with respx.mock(assert_all_called=False) as router:
         fake.install(router)
@@ -34,6 +34,16 @@ def test_sync_reports_counts_and_fills_the_store(cli, jira):
     ]
     issues = cli("issues", "--json")
     assert len(json.loads(issues.stdout)["data"]) == 10
+
+
+def test_sync_fills_the_store_that_db_names(cli, jira, tmp_path):
+    db = tmp_path / "issues.duckdb"
+
+    result = cli("--db", str(db), "sync", "--json", env=TOKEN)
+
+    assert result.exit_code == 0, result.output
+    assert len(json.loads(cli("--db", str(db), "issues", "--json").stdout)["data"]) == 10
+    assert not config.store_path("team").exists()
 
 
 def test_second_sync_is_incremental_and_reports_removed_issues(cli, jira):
