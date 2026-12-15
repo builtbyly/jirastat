@@ -200,6 +200,7 @@ def run(
         summary["finishes"] = sum(1 for w in weeks if w is not None) / TRIALS
         # Arithmetic on the means: what joins in 52 weeks plus the items, over 52 weeks.
         summary["year_pace"] = summary["joined_per_week"] + items / 52
+    deadline_notes: list[str] = []
     if deadline is not None:
         # The deadline day itself counts, as a finish date does.
         days = (deadline.date() - start.date()).days + 1
@@ -210,9 +211,10 @@ def run(
                 f"{start:%Y-%m-%d}"
             )
         if days % 7:
-            meta["notes"].append(
+            deadline_notes.append(
                 f"deadline: {deadline_weeks} whole weeks; the {days % 7} days after are left out"
             )
+            meta["notes"] += deadline_notes
         reached = items_within(past, items=items, weeks=deadline_weeks, trials=TRIALS, rng=rng)
         for row, confidence in zip(rows, CONFIDENCES, strict=True):
             row["by_deadline"] = at_least(reached, confidence)
@@ -223,14 +225,16 @@ def run(
             "chance_all": finished / TRIALS,
         }
     meta["headline"] = _headline(rows, summary, meta["growth"])
-    if growth and deadline is None and rows[0]["weeks"] is None:
-        # The headline gives the means; only the weekly ranges and how much history to
-        # trust add to it.
+    # Work that outgrows the pace: the headline gives the means, so the table view keeps
+    # only what adds to it, the weekly ranges and how much history to trust.
+    meta["brief"] = growth is not None and rows[0]["weeks"] is None
+    if meta["brief"]:
         meta["notes"] = [
             *filter_notes,
             f"closed {min(done)} to {max(done)} a week, "
             f"new work {min(joined)} to {max(joined)} a week",
             *(rough if len(past) < ROUGH_BELOW_WEEKS else []),
+            *deadline_notes,
         ]
     if deadline is not None:
         meta["verdict"] = verdict(summary["chance_all"])

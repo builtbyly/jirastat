@@ -360,9 +360,9 @@ def test_growth_replays_the_issues_created_in_each_history_week(grown):
 
 
 def test_the_growth_line_gives_the_spread_and_mean_of_what_joined(run):
-    notes = run(items=3, start="2025-04-07", deadline="2025-06-02", growth=True).meta["notes"]
+    notes = run(items=2, epics=("ABC-100",), growth=True).meta["notes"]
 
-    assert "growth: 0 to 2 joined a week, mean 0.8" in notes
+    assert "growth: 0 to 1 joined a week, mean 0.2" in notes
     assert forecast.SCOPE_NOTE not in notes
 
 

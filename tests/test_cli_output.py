@@ -500,16 +500,16 @@ def test_forecast_explains_the_deadline_columns_only_when_there_is_a_deadline(cl
 
 
 def test_forecast_growth_shows_what_joined_a_week_in_its_inputs(cli, golden_env):
-    # With a deadline the table has numbers, so the full layout stays.
-    args = ("forecast", "--items", "3", "--deadline", "2025-06-05", "--growth")
+    # ABC-100 finishes in most futures, so the full layout stays.
+    args = ("forecast", "--items", "2", "--epic", "ABC-100", "--growth")
     lines = table_lines(cli, *args)
     summary = json_output(cli(*args, "--json"))["meta"]["summary"]
     without = "\n".join(table_lines(cli, "forecast", "--items", "3"))
 
-    assert cells(lines, "joined/week") == ["joined/week", "0.8"]
+    assert cells(lines, "joined/week") == ["joined/week", "0.2"]
     assert cells(lines, "finishes%") == ["finishes%", f"{summary[0]['finishes'] * 100:.1f}"]
     assert cells(lines, "year") == ["year", "pace", f"{summary[0]['year_pace']:.1f}"]
-    assert "growth: 0 to 2 joined a week, mean 0.8" in lines
+    assert "growth: 0 to 1 joined a week, mean 0.2" in lines
     assert "finishes%    futures that finish within 10 years" in lines
     assert "year pace    done a week to finish in about a year" in lines
     for term in ("joined/week", "finishes%", "year pace"):
@@ -533,8 +533,14 @@ def test_forecast_that_never_finishes_prints_only_its_answer(cli, golden_env):
         "How to use: jirastat forecast help",
         "Terms: jirastat help forecast · metrics",
     ]
-    assert cells(with_deadline, "chance%")[:3] == ["chance%", "weeks", "finish"]
-    assert any(line.startswith("chance%  ") for line in with_deadline)
+    # The deadline table keeps only the columns with numbers, and the legend explains them.
+    assert cells(with_deadline, "chance%") == ["chance%", "by", "deadline"]
+    assert "Inputs" not in with_deadline
+    assert any(line.startswith("by deadline  ") for line in with_deadline)
+    assert not any(
+        line.startswith(("all done%", "joined/week", "history:")) for line in with_deadline
+    )
+    assert "closed 0 to 2 a week, new work 0 to 2 a week" in with_deadline
 
 
 def test_legend_leaves_out_the_columns_a_narrow_table_dropped(cli, golden_env):
@@ -701,3 +707,36 @@ def test_a_since_before_the_synced_data_titles_the_window_from_the_data(cli, gol
     assert result.stdout.splitlines()[0] == (
         "Cycle time (calendar days, resolved 2024-09-01 → 2025-04-01)"
     )
+
+
+@pytest.mark.parametrize("command", ["cycle", "forecast", "growth"])
+def test_a_type_no_issue_has_names_the_types_there_are(cli, golden_env, command):
+    result = cli(command, "--type", "Bgu")
+
+    assert result.exit_code == 1
+    assert "no synced issue has type Bgu; the types are Bug, Story, Task" in result.stderr
+    assert cli(command, "--type", "bug").exit_code == 0
+
+
+def test_fields_lists_the_values_a_text_field_has(cli, golden_env):
+    lines = table_lines(cli, "fields", "type")
+    data = json_output(cli("fields", "type", "--json"))["data"]
+
+    assert lines[0] == "Values of type"
+    assert {row["value"] for row in data} == {"Bug", "Story", "Task"}
+    assert sum(row["issues"] for row in data) == len(json_output(cli("issues", "--json"))["data"])
+    assert any(line.startswith("issues  synced issues with this value") for line in lines)
+
+
+def test_fields_refuses_a_field_without_a_list_of_values(cli, golden_env):
+    result = cli("fields", "cycle_time")
+
+    assert result.exit_code == 1
+    assert "'cycle_time' is not a text field; pick one of type, status, labels" in result.stderr
+
+
+def test_fields_help_still_shows_help(cli):
+    result = cli("fields", "help")
+
+    assert result.exit_code == 0
+    assert "jirastat fields type" in result.stdout

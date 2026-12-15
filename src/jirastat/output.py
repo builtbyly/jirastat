@@ -135,19 +135,22 @@ def _table(result: Result, view: View) -> None:
     notes: list[str] = []
     dimmed = False
     hidden: list[str] = []
-    # Rows of labels and dashes: the headline is the whole answer, so the table, the
-    # summary and the legend's terms stay out, and the notes follow a blank line.
-    answered = bool(result.rows) and _says_nothing(result.rows)
-    if answered:
+    # A brief result's headline carries the answer: the table keeps only the columns with
+    # a value, the summary stays out, and so do the legend's terms for what is not shown.
+    brief = meta.get("brief", False)
+    rows = _with_values(result.rows) if brief else result.rows
+    shown: list[str] = []
+    if brief and len(_columns(rows)) < 2:
         notes.append("")
-    elif result.rows:
-        table, dropped, dimmed = _fitted_table(result.rows, width, view.flex, view.optional, color)
+    elif rows:
+        table, dropped, dimmed = _fitted_table(rows, width, view.flex, view.optional, color)
         blocks.append(table)
         notes += _hidden_note(len(dropped))
         hidden += dropped
+        shown = [column for column in _columns(rows) if column not in dropped]
     else:
         notes.append("no matching issues")
-    summary = None if answered else meta.get("summary")
+    summary = None if brief else meta.get("summary")
     summary_notes: list[str] = []
     if summary:
         if len(summary) == 1:
@@ -183,18 +186,30 @@ def _table(result: Result, view: View) -> None:
         console.print(Text(view.summary_title.format_map(meta), style=style.HEADING))
         console.print(summary_table)
     legend = view.legend.splitlines()
-    if answered:
-        legend = legend[legend.index("") :] if "" in legend else legend
+    if brief:
+        legend = _legend_kept(legend, {_header(column) for column in shown})
     else:
         legend = _legend_shown(legend, {_header(column) for column in hidden})
     for line in [*summary_notes, *meta.get("notes", []), *legend]:
         console.print(style.typed(line))
 
 
-def _says_nothing(rows: list[dict]) -> bool:
-    """Every column after the first is empty, so the rows hold only their labels."""
-    rest = _columns(rows)[1:]
-    return bool(rest) and all(row.get(column) is None for row in rows for column in rest)
+def _with_values(rows: list[dict]) -> list[dict]:
+    """The rows without the columns that are empty in every row; the first column labels
+    the rows, so it stays."""
+    columns = _columns(rows)
+    kept = columns[:1] + [c for c in columns[1:] if any(row.get(c) is not None for row in rows)]
+    return [{column: row.get(column) for column in kept} for row in rows]
+
+
+def _legend_kept(legend: list[str], shown: set[str]) -> list[str]:
+    """The legend with only the terms of columns the table shows."""
+    lines = []
+    for line in legend:
+        term = LEGEND_TERM.match(line)
+        if not term or term.group(1) in shown:
+            lines.append(line)
+    return lines
 
 
 def _legend_shown(legend: list[str], hidden: set[str]) -> list[str]:

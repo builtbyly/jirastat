@@ -62,7 +62,7 @@ To finish in a year, close about 2.3 a week.
 closed 0 to 4 a week, new work -2 to 5 a week
 ```
 
-The table, all dashes, the Inputs table and the legend's terms are left out. The note gives the slowest and busiest week of what was closed and what joined, and the rough-history note stays when it applies. With `--deadline` the table has numbers, so the full layout stays. JSON always has every field.
+The table, all dashes, the Inputs table and the legend's terms are left out. The note gives the slowest and busiest week of what was closed and what joined, and the rough-history note stays when it applies. With `--deadline` the table keeps its `chance%` and `by deadline` columns, the items done by the deadline in that share of futures, and drops the dashes. JSON always has every field.
 
 - **The second line** gives the two means, `joined/week` and `per week`: more joins than gets closed, so the work grows half an item a week.
 - **The last line** is `year pace`: what joins a week plus the items over 52 weeks, 1.9 + 23 / 52 = 2.3. That many done a week would empty the work in about a year. It is arithmetic on the means, not a simulation, so like dividing by the average it is about a 50% answer: plan for more.

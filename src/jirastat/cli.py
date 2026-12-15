@@ -111,23 +111,40 @@ FormatOpt = Annotated[
 ]
 JsonOpt = Annotated[bool, typer.Option("--json", help="Same as --format json.")]
 TypeOpt = Annotated[
-    list[str] | None, typer.Option("--type", metavar="TYPE", help="Issue type. Repeatable.")
+    list[str] | None,
+    typer.Option(
+        "--type",
+        metavar="TYPE",
+        help="Issue type, such as Bug; `jirastat fields type` lists them. Repeat to match any.",
+    ),
 ]
 LabelOpt = Annotated[
     list[str] | None,
-    typer.Option("--label", metavar="LABEL", help="Require a label. Repeatable."),
+    typer.Option(
+        "--label",
+        metavar="LABEL",
+        help="Require a label; repeat to require all. `jirastat fields labels` lists them.",
+    ),
 ]
 ExcludeLabelOpt = Annotated[
     list[str] | None,
-    typer.Option("--exclude-label", metavar="LABEL", help="Leave out a label. Repeatable."),
+    typer.Option(
+        "--exclude-label", metavar="LABEL", help="Leave out a label; repeat to leave out each."
+    ),
 ]
 EpicOpt = Annotated[
     list[str] | None,
-    typer.Option("--epic", metavar="KEY", help="Parent epic key, such as ABC-100. Repeatable."),
+    typer.Option(
+        "--epic", metavar="KEY", help="Parent epic key, such as ABC-100; repeat to match any."
+    ),
 ]
 AssigneeOpt = Annotated[
     list[str] | None,
-    typer.Option("--assignee", metavar="NAME", help="Assignee display name. Repeatable."),
+    typer.Option(
+        "--assignee",
+        metavar="NAME",
+        help="Assignee display name; repeat to match any. `jirastat fields assignee` lists them.",
+    ),
 ]
 SinceOpt = Annotated[
     str | None,
@@ -166,7 +183,7 @@ FilterOpt = Annotated[
     typer.Option(
         "--filter",
         metavar="NAME",
-        help="A filter named in the profile's filters table in the config. Repeatable.",
+        help="A filter named in the profile's filters table; repeat to require all.",
     ),
 ]
 GroupByOpt = Annotated[
@@ -186,6 +203,19 @@ def _reported_errors() -> Iterator[None]:
     except JirastatError as e:
         style.error(str(e))
         raise typer.Exit(1) from e
+
+
+def _check_types(store: Store, types: list[str] | None) -> None:
+    """A --type that no synced issue has is a typo or a type from another project: name
+    the types there are, since the help cannot know them."""
+    known = [r["type"] for r in store.rows('SELECT DISTINCT "type" FROM issues ORDER BY 1')]
+    lowered = {str(t).lower() for t in known}
+    unknown = [t for t in types or () if t.lower() not in lowered]
+    if unknown:
+        raise JirastatError(
+            f"no synced issue has type {', '.join(unknown)}; "
+            f"the types are {', '.join(str(t) for t in known if t)}"
+        )
 
 
 def _output_format(fmt: output.OutputFormat, as_json: bool) -> output.OutputFormat:
@@ -238,6 +268,7 @@ def _metric_command(metric: Metric, view: output.View, windowed: bool = True):
             flt = compile_filter(expr, now)
             window = build_window(since, until, by, now)
             with _open_store(prof) as store:
+                _check_types(store, type_)
                 window = _from_the_data(store, window)
                 result = metric(store, flt, window, group_by, lambda: now)
             result.meta = {"profile": prof.name, **result.meta}
@@ -688,7 +719,7 @@ for _name, (_metric, _, _view) in METRICS.items():
     _short, _help, _windowed = METRIC_HELP[_name]
     app.command(_name, help=_help, short_help=_short)(_metric_command(_metric, _view, _windowed))
 
-FORECAST_TERMS = [("chance%", "share of 10,000 futures done in these weeks")]
+FORECAST_TERMS = [("chance%", "share of the 10,000 simulated futures")]
 DEADLINE_TERMS = [
     ("by deadline", "items done by then in that share of futures"),
     ("all done%", "futures that finish every item by then"),
@@ -813,6 +844,7 @@ def forecast_command(
         )
         window = build_window(since, until, None, now)
         with _open_store(prof) as store:
+            _check_types(store, type_)
             window = _from_the_data(store, window)
             result = forecast.run(
                 store,
@@ -856,7 +888,9 @@ def growth_command(
     exclude_label: ExcludeLabelOpt = None,
     epic: Annotated[
         list[str] | None,
-        typer.Option("--epic", metavar="KEY", help="Only this epic, such as ABC-100. Repeatable."),
+        typer.Option(
+            "--epic", metavar="KEY", help="Only this epic, such as ABC-100; repeat for several."
+        ),
     ] = None,
     assignee: AssigneeOpt = None,
     since: Annotated[
@@ -902,6 +936,7 @@ def growth_command(
         flt = compile_filter(expr, now)
         window = build_window(since, until, None, now)
         with _open_store(prof) as store:
+            _check_types(store, type_)
             window = _from_the_data(store, window)
             result = growth.run(store, flt, window, lambda: now, epics=epic or ())
         result.meta = {"profile": prof.name, **result.meta}
@@ -929,18 +964,32 @@ def _forecast_date(text: str | None, flag: str, now: datetime) -> datetime | Non
     return value
 
 
-@app.command(short_help="Fields that --where accepts.")
-def fields(fmt: FormatOpt = output.OutputFormat.TABLE, as_json: JsonOpt = False) -> None:
-    """The fields available to --where, with their types.
+@app.command(short_help="Fields for --where, and their values.")
+def fields(
+    name: Annotated[
+        str | None,
+        typer.Argument(help="A text field, such as type, to list the values it has."),
+    ] = None,
+    profile: ProfileOpt = None,
+    fmt: FormatOpt = output.OutputFormat.TABLE,
+    as_json: JsonOpt = False,
+) -> None:
+    """The fields available to --where, with their types. With a field name, the values
+    that field has in the synced issues, such as every issue type.
 
     \b
     Examples
       jirastat fields
+      jirastat fields type
+      jirastat fields status
       jirastat issues --where 'reopens > 0 and labels has api'
       jirastat issues --where 'epic is empty and resolved is empty'
     """
     with _reported_errors():
         fmt = _output_format(fmt, as_json)
+        if name is not None:
+            _field_values(name, profile, fmt)
+            return
         rows = [
             {"name": f.name, "kind": f.kind, "type": f.type, "description": f.description}
             for f in FIELDS.values()
@@ -948,6 +997,25 @@ def fields(fmt: FormatOpt = output.OutputFormat.TABLE, as_json: JsonOpt = False)
         notes = ["durations: 12h, 3d or 2w", "dates: YYYY-MM-DD, or relative such as -30d"]
         view = output.View("Fields for --where", flex="description", legend=_legend([], "fields"))
         output.render(Result(rows, {"notes": notes}), fmt, view)
+
+
+def _field_values(name: str, profile: str | None, fmt: output.OutputFormat) -> None:
+    """The values a text field has in the synced issues, most common first."""
+    text = [f.name for f in FIELDS.values() if f.type in ("string", "multi")]
+    if name not in text:
+        raise JirastatError(f"{name!r} is not a text field; pick one of {', '.join(text)}")
+    field = FIELDS[name]
+    value = f"unnest({field.sql})" if field.type == "multi" else field.sql
+    prof = config.load_profile(profile)
+    with _open_store(prof) as store:
+        rows = store.rows(
+            f"SELECT value, count(*) AS issues FROM (SELECT {value} AS value "
+            "FROM issue_view($1)) WHERE value IS NOT NULL AND value <> '' "
+            "GROUP BY value ORDER BY issues DESC, value",
+            [clock.now()],
+        )
+    legend = _legend([("issues", "synced issues with this value")], "fields")
+    output.render(Result(rows, {"notes": []}), fmt, output.View(f"Values of {name}", legend=legend))
 
 
 @app.command("help", short_help="Help for a command or topic.")
