@@ -374,9 +374,9 @@ def test_work_that_outgrows_the_pace_mostly_never_finishes(grown):
     assert [row["weeks"] for row in grown.rows] == [None] * 4
     assert 0.2 < summary["finishes"] < 0.3
     assert grown.meta["headline"] == [
-        "All 3 + growth: not at this pace",
-        f"{summary['finishes'] * 100:.1f}% of futures finish within 10 years",
-        "To finish in a year: about 0.8 done a week, now 0.4",
+        "3 items: not done at this pace",
+        "New work: 0.8 a week. Closed: 0.4 a week.",
+        "To finish in a year, close about 0.8 a week.",
     ]
 
 
@@ -390,9 +390,9 @@ def test_work_that_outgrows_the_pace_names_the_pace_that_finishes_it_in_a_year(r
     assert summary["finishes"] == 0
     assert summary["year_pace"] == pytest.approx(1.5)
     assert result.meta["headline"] == [
-        "All 39 + growth: not at this pace",
-        "No future finishes within 10 years",
-        "To finish in a year: about 1.5 done a week, now 0.4",
+        "39 items: not done at this pace",
+        "New work: 0.8 a week. Closed: 0.4 a week.",
+        "To finish in a year, close about 1.5 a week.",
     ]
 
 
@@ -405,9 +405,9 @@ def test_with_a_deadline_the_growth_headline_counts_what_joins(run):
         f"{forecast.VERDICTS[result.meta['verdict']]} for 2025-06-02: "
         f"{summary['chance_all'] * 100:.1f}% chance of all 3 + growth",
         f"By then: 85% sure of at least {weeks[0.85]['by_deadline']} done",
-        "All 3 + growth: not at this pace",
-        f"{summary['finishes'] * 100:.1f}% of futures finish within 10 years",
-        "To finish in a year: about 0.8 done a week, now 0.4",
+        "3 items: not done at this pace",
+        "New work: 0.8 a week. Closed: 0.4 a week.",
+        "To finish in a year, close about 0.8 a week.",
     ]
 
 
@@ -434,7 +434,7 @@ def test_when_only_the_surest_row_never_finishes_the_headline_says_how_many_futu
     assert result.meta["headline"] == [
         f"All 2 + growth: 50% by {weeks[0.5]['finish']:%Y-%m-%d}, "
         f"85% by {weeks[0.85]['finish']:%Y-%m-%d}",
-        f"{summary['finishes'] * 100:.1f}% of futures finish within 10 years",
+        f"{summary['finishes'] * 100:.1f}% chance it is done within 10 years",
     ]
 
 

@@ -251,26 +251,20 @@ def _headline(rows: list[dict], summary: dict, growth: bool) -> list[str]:
         return ["Nothing left to finish"]
     work = f"{items} + growth" if growth else f"{items} done"
     if growth and by_confidence[0.5]["weeks"] is None:
-        done = summary["per_week"]
         return [
             *lines,
-            f"All {work}: not at this pace",
-            _futures_finished(summary["finishes"]),
-            f"To finish in a year: about {summary['year_pace']:.1f} done a week, now {done:.1f}",
+            f"{items} items: not done at this pace",
+            f"New work: {summary['joined_per_week']:.1f} a week. "
+            f"Closed: {summary['per_week']:.1f} a week.",
+            f"To finish in a year, close about {summary['year_pace']:.1f} a week.",
         ]
     lines.append(
         f"All {work}: 50% {finish_text(by_confidence[0.5]['finish'])}, "
         f"85% {finish_text(by_confidence[0.85]['finish'])}"
     )
     if growth and any(row["weeks"] is None for row in rows):
-        lines.append(_futures_finished(summary["finishes"]))
+        lines.append(f"{summary['finishes'] * 100:.1f}% chance it is done within 10 years")
     return lines
-
-
-def _futures_finished(share: float) -> str:
-    if not share:
-        return "No future finishes within 10 years"
-    return f"{share * 100:.1f}% of futures finish within 10 years"
 
 
 def _whole_weeks(start: datetime, end: datetime) -> Window:

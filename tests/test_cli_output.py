@@ -514,6 +514,29 @@ def test_forecast_growth_shows_what_joined_a_week_in_its_inputs(cli, golden_env)
         assert term not in without
 
 
+def test_forecast_that_never_finishes_leaves_out_its_table_of_dashes(cli, golden_env):
+    lines = table_lines(cli, "forecast", "--items", "39", "--growth")
+    with_deadline = table_lines(
+        cli, "forecast", "--items", "39", "--deadline", "2025-06-05", "--growth"
+    )
+
+    assert "39 items: not done at this pace" in lines
+    assert not any(line.split()[:1] == ["chance%"] for line in lines)
+    assert cells(with_deadline, "chance%")[:3] == ["chance%", "weeks", "finish"]
+    assert any(line.startswith("chance%  ") for line in with_deadline)
+
+
+def test_legend_leaves_out_the_columns_a_narrow_table_dropped(cli, golden_env):
+    wide = table_lines(cli, "growth")
+    narrow = table_lines(cli, "growth", columns=40)
+    header = next(line for line in narrow if line.split()[:1] == ["epic"])
+
+    assert "net/week" not in header
+    assert any(line.startswith("net/week  ") for line in wide)
+    assert not any(line.startswith("net/week  ") for line in narrow)
+    assert any(line.startswith("at start  ") for line in narrow)
+
+
 def test_forecast_help_offers_growth(cli):
     text = cli("forecast", "--help", env={"COLUMNS": "80"}).stdout
 

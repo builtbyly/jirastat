@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 import shutil
 import sys
 from dataclasses import dataclass
@@ -64,6 +65,7 @@ PERCENT = frozenset({"flow_efficiency", "share", "chance", "chance_all", "finish
 SMALL_N = 5
 SMALL_N_NOTE = f"dim: under {SMALL_N} issues; percentiles rest on one or two"
 FLEX_MIN_WIDTH = 12
+LEGEND_TERM = re.compile(r"(\S.*?) {2,}")  # a legend line's term, padded by two spaces or more
 FALLBACK_TERMINAL_SIZE = (160, 24)
 
 
@@ -132,10 +134,15 @@ def _table(result: Result, view: View) -> None:
     blocks: list[Any] = []
     notes: list[str] = []
     dimmed = False
-    if result.rows:
-        table, hidden, dimmed = _fitted_table(result.rows, width, view.flex, view.optional, color)
+    hidden: list[str] = []
+    if result.rows and _says_nothing(result.rows):
+        # Rows of labels and dashes: the headline already says why nothing finishes.
+        hidden += _columns(result.rows)
+    elif result.rows:
+        table, dropped, dimmed = _fitted_table(result.rows, width, view.flex, view.optional, color)
         blocks.append(table)
-        notes += _hidden_note(hidden)
+        notes += _hidden_note(len(dropped))
+        hidden += dropped
     else:
         notes.append("no matching issues")
     summary = meta.get("summary")
@@ -144,10 +151,11 @@ def _table(result: Result, view: View) -> None:
         if len(summary) == 1:
             summary_table = _key_value_table(summary[0])
         else:
-            summary_table, hidden, _ = _fitted_table(
+            summary_table, dropped, _ = _fitted_table(
                 summary, width, None, view.summary_optional, color
             )
-            summary_notes += _hidden_note(hidden)
+            summary_notes += _hidden_note(len(dropped))
+            hidden += dropped
     if dimmed:
         notes.append(SMALL_N_NOTE)
     # A table that still does not fit prints at its full width and lets the terminal wrap
@@ -172,8 +180,25 @@ def _table(result: Result, view: View) -> None:
             console.print()
         console.print(Text(view.summary_title.format_map(meta), style=style.HEADING))
         console.print(summary_table)
-    for line in [*summary_notes, *meta.get("notes", []), *view.legend.splitlines()]:
+    legend = _legend_shown(view.legend, {_header(column) for column in hidden})
+    for line in [*summary_notes, *meta.get("notes", []), *legend]:
         console.print(style.typed(line))
+
+
+def _says_nothing(rows: list[dict]) -> bool:
+    """Every column after the first is empty, so the rows hold only their labels."""
+    rest = _columns(rows)[1:]
+    return bool(rest) and all(row.get(column) is None for row in rows for column in rest)
+
+
+def _legend_shown(legend: str, hidden: set[str]) -> list[str]:
+    """The legend without the terms of columns the table left out."""
+    lines = []
+    for line in legend.splitlines():
+        term = LEGEND_TERM.match(line)
+        if not (term and term.group(1) in hidden):
+            lines.append(line)
+    return lines
 
 
 def _hidden_note(hidden: int) -> list[str]:
@@ -227,8 +252,8 @@ def _fitted_table(
     optional: tuple[str, ...],
     color: bool = False,
 ) -> tuple[Table, int, bool]:
-    """A table of the columns that fit `width`, dropping `optional` ones in order, how many
-    it dropped, and whether it dimmed rows. Only `flex` shrinks, down to FLEX_MIN_WIDTH,
+    """A table of the columns that fit `width`, dropping `optional` ones in order, the
+    columns it dropped, and whether it dimmed rows. Only `flex` shrinks, down to FLEX_MIN_WIDTH,
     cutting text with …. In color, rows with n below SMALL_N are dimmed."""
     columns = _columns(rows)
     cells = {column: [_cell(column, row.get(column)) for row in rows] for column in columns}
@@ -262,7 +287,7 @@ def _fitted_table(
             *(Text(cells[column][index]) for column in shown),
             style=style.UNTRUSTED if small else None,
         )
-    return table, len(columns) - len(shown), dimmed
+    return table, [column for column in columns if column not in shown], dimmed
 
 
 def _table_width(widths: dict[str, int], shown: list[str]) -> int:
