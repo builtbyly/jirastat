@@ -359,11 +359,15 @@ def test_growth_replays_the_issues_created_in_each_history_week(grown):
     assert grown.meta["summary"][0]["joined_per_week"] == pytest.approx(9 / 12)
 
 
-def test_the_growth_line_gives_the_spread_and_mean_of_what_joined(grown):
-    notes = grown.meta["notes"]
+def test_the_growth_line_gives_the_spread_and_mean_of_what_joined(run):
+    notes = run(items=3, start="2025-04-07", deadline="2025-06-02", growth=True).meta["notes"]
 
     assert "growth: 0 to 2 joined a week, mean 0.8" in notes
     assert forecast.SCOPE_NOTE not in notes
+
+
+def test_work_that_outgrows_the_pace_keeps_only_the_weekly_ranges_in_its_notes(grown):
+    assert grown.meta["notes"] == ["closed 0 to 2 a week, new work 0 to 2 a week"]
 
 
 def test_work_that_outgrows_the_pace_mostly_never_finishes(grown):

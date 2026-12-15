@@ -135,9 +135,11 @@ def _table(result: Result, view: View) -> None:
     notes: list[str] = []
     dimmed = False
     hidden: list[str] = []
-    if result.rows and _says_nothing(result.rows):
-        # Rows of labels and dashes: the headline already says why nothing finishes.
-        hidden += _columns(result.rows)
+    # Rows of labels and dashes: the headline is the whole answer, so the table, the
+    # summary and the legend's terms stay out, and the notes follow a blank line.
+    answered = bool(result.rows) and _says_nothing(result.rows)
+    if answered:
+        notes.append("")
     elif result.rows:
         table, dropped, dimmed = _fitted_table(result.rows, width, view.flex, view.optional, color)
         blocks.append(table)
@@ -145,7 +147,7 @@ def _table(result: Result, view: View) -> None:
         hidden += dropped
     else:
         notes.append("no matching issues")
-    summary = meta.get("summary")
+    summary = None if answered else meta.get("summary")
     summary_notes: list[str] = []
     if summary:
         if len(summary) == 1:
@@ -180,7 +182,11 @@ def _table(result: Result, view: View) -> None:
             console.print()
         console.print(Text(view.summary_title.format_map(meta), style=style.HEADING))
         console.print(summary_table)
-    legend = _legend_shown(view.legend, {_header(column) for column in hidden})
+    legend = view.legend.splitlines()
+    if answered:
+        legend = legend[legend.index("") :] if "" in legend else legend
+    else:
+        legend = _legend_shown(legend, {_header(column) for column in hidden})
     for line in [*summary_notes, *meta.get("notes", []), *legend]:
         console.print(style.typed(line))
 
@@ -191,10 +197,10 @@ def _says_nothing(rows: list[dict]) -> bool:
     return bool(rest) and all(row.get(column) is None for row in rows for column in rest)
 
 
-def _legend_shown(legend: str, hidden: set[str]) -> list[str]:
+def _legend_shown(legend: list[str], hidden: set[str]) -> list[str]:
     """The legend without the terms of columns the table left out."""
     lines = []
-    for line in legend.splitlines():
+    for line in legend:
         term = LEGEND_TERM.match(line)
         if not (term and term.group(1) in hidden):
             lines.append(line)

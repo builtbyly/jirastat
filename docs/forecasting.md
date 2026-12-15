@@ -52,13 +52,17 @@ growth: -2 to 5 joined a week, mean 0.9
 - **The `growth:` line** gives the slowest and busiest week of what joined, net of what left, and the mean. The two means say how fast the work shrinks: 1.4 resolved against 0.9 joined is half an item a week, so 23 items take about 46 weeks.
 - **The Inputs table** adds `joined/week`, the same mean, and the two numbers below: `finishes%` and `year pace`. JSON gives them as `finishes` and `year_pace`, and the weekly counts in `meta.joined`, next to the resolved counts in `meta.samples`.
 
-When work joins faster than it is resolved, most futures never finish, and finish dates would only read `not in 10 years`. Once the 50% row has no date, the dates give way to why and what would change it, and the table of dashes is left out:
+When work joins faster than it is resolved, most futures never finish, and finish dates would only read `not in 10 years`. Once the 50% row has no date, the dates give way to why and what would change it, and the rest of the output shrinks to what the headline does not say:
 
 ```
 23 items: not done at this pace
 New work: 1.9 a week. Closed: 1.4 a week.
 To finish in a year, close about 2.3 a week.
+
+closed 0 to 4 a week, new work -2 to 5 a week
 ```
+
+The table, all dashes, the Inputs table and the legend's terms are left out. The note gives the slowest and busiest week of what was closed and what joined, and the rough-history note stays when it applies. With `--deadline` the table has numbers, so the full layout stays. JSON always has every field.
 
 - **The second line** gives the two means, `joined/week` and `per week`: more joins than gets closed, so the work grows half an item a week.
 - **The last line** is `year pace`: what joins a week plus the items over 52 weeks, 1.9 + 23 / 52 = 2.3. That many done a week would empty the work in about a year. It is arithmetic on the means, not a simulation, so like dividing by the average it is about a 50% answer: plan for more.

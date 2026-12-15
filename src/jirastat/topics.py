@@ -124,7 +124,7 @@ The first lines answer in words. With --deadline the
 verdict follows all done%: [bold]On track[/bold] at 85% or more,
 [bold]At risk[/bold] from 50% and [bold]Off track[/bold] below 50%. When
 most futures never finish, the dates give way to the
-paces and the year pace, and the table is left out.
+paces and the year pace, and the tables are left out.
 
 [bold]Good to know[/bold]
 

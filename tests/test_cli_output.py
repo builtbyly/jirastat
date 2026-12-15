@@ -500,8 +500,10 @@ def test_forecast_explains_the_deadline_columns_only_when_there_is_a_deadline(cl
 
 
 def test_forecast_growth_shows_what_joined_a_week_in_its_inputs(cli, golden_env):
-    lines = table_lines(cli, "forecast", "--items", "3", "--growth")
-    summary = json_output(cli("forecast", "--items", "3", "--growth", "--json"))["meta"]["summary"]
+    # With a deadline the table has numbers, so the full layout stays.
+    args = ("forecast", "--items", "3", "--deadline", "2025-06-05", "--growth")
+    lines = table_lines(cli, *args)
+    summary = json_output(cli(*args, "--json"))["meta"]["summary"]
     without = "\n".join(table_lines(cli, "forecast", "--items", "3"))
 
     assert cells(lines, "joined/week") == ["joined/week", "0.8"]
@@ -514,7 +516,7 @@ def test_forecast_growth_shows_what_joined_a_week_in_its_inputs(cli, golden_env)
         assert term not in without
 
 
-def test_forecast_that_never_finishes_leaves_out_its_table_of_dashes(cli, golden_env):
+def test_forecast_that_never_finishes_prints_only_its_answer(cli, golden_env):
     lines = table_lines(cli, "forecast", "--items", "39", "--growth")
     with_deadline = table_lines(
         cli, "forecast", "--items", "39", "--deadline", "2025-06-05", "--growth"
@@ -522,6 +524,15 @@ def test_forecast_that_never_finishes_leaves_out_its_table_of_dashes(cli, golden
 
     assert "39 items: not done at this pace" in lines
     assert not any(line.split()[:1] == ["chance%"] for line in lines)
+    assert "Inputs" not in lines
+    assert not any(line.startswith(("joined/week", "year pace", "history:")) for line in lines)
+    assert lines[lines.index("39 items: not done at this pace") + 3 :] == [
+        "",
+        "closed 0 to 2 a week, new work 0 to 2 a week",
+        "",
+        "How to use: jirastat forecast help",
+        "Terms: jirastat help forecast · metrics",
+    ]
     assert cells(with_deadline, "chance%")[:3] == ["chance%", "weeks", "finish"]
     assert any(line.startswith("chance%  ") for line in with_deadline)
 

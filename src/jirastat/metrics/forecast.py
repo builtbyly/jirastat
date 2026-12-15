@@ -160,6 +160,7 @@ def run(
     meta["samples"] = done
     meta["growth"] = growth is not None
     meta["joined"] = joined if growth else None
+    filter_notes = list(meta["notes"])
     meta["notes"].append(
         f"history: {len(done)} weeks from {history.since:%Y-%m-%d}, "
         f"{min(done)}-{max(done)} a week, mean {statistics.fmean(done):.1f}"
@@ -175,8 +176,9 @@ def run(
     if items is None:
         items = _open_items(store, flt, now)
         meta["notes"].append(f"{items} items: open issues matching the filters")
+    rough = [f"only {len(past)} weeks of history; treat the forecast as rough"]
     if len(past) < ROUGH_BELOW_WEEKS:
-        meta["notes"].append(f"only {len(past)} weeks of history; treat the forecast as rough")
+        meta["notes"] += rough
 
     rng = random.Random(SEED)
     weeks = weeks_to_finish(past, items=items, trials=TRIALS, rng=rng)
@@ -221,6 +223,15 @@ def run(
             "chance_all": finished / TRIALS,
         }
     meta["headline"] = _headline(rows, summary, meta["growth"])
+    if growth and deadline is None and rows[0]["weeks"] is None:
+        # The headline gives the means; only the weekly ranges and how much history to
+        # trust add to it.
+        meta["notes"] = [
+            *filter_notes,
+            f"closed {min(done)} to {max(done)} a week, "
+            f"new work {min(joined)} to {max(joined)} a week",
+            *(rough if len(past) < ROUGH_BELOW_WEEKS else []),
+        ]
     if deadline is not None:
         meta["verdict"] = verdict(summary["chance_all"])
     meta["summary"] = [summary]
