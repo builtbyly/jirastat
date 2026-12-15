@@ -11,9 +11,9 @@ from datetime import datetime, timedelta
 
 from jirastat import JirastatError
 from jirastat.clock import Clock
-from jirastat.filters.compile import Compiled
+from jirastat.filters.compile import Compiled, Params
 from jirastat.filters.options import Window
-from jirastat.metrics import Result, base_meta, data_start, last_days, select, throughput
+from jirastat.metrics import Result, Selection, base_meta, data_start, last_days, select, throughput
 from jirastat.store import Store
 
 CONFIDENCES = (0.5, 0.7, 0.85, 0.95)
@@ -22,6 +22,7 @@ SEED = 0  # fixed, so a rerun on the same data prints the same forecast
 MAX_WEEKS = 520
 ROUGH_BELOW_WEEKS = 8
 SCOPE_NOTE = "assumes no new work joins; --growth replays how it grew"
+STATUS_NOTE = "new work: an issue joins when its status starts to match"
 VERDICTS = {"on_track": "On track", "at_risk": "At risk", "off_track": "Off track"}
 ON_TRACK, AT_RISK = 0.85, 0.5  # a commitment holds at 85%; under 50% a miss is likelier
 
@@ -43,10 +44,15 @@ class Week:
 class Growth:
     """What the forecast replays as growth. Without epics, each issue `flt` picks joins when
     it is created. With epics, their memberships among the issues `flt` picks: `flt` leaves
-    the epics out, so an issue that left them still counts as leaving."""
+    the epics out, so an issue that left them still counts as leaving. When `flt` names
+    status, an issue is in the work only while the status it had then matched."""
 
     flt: Compiled
     epics: tuple[str, ...] = ()
+
+    @property
+    def by_status(self) -> bool:
+        return "status" in self.flt.fields
 
 
 def weeks_to_finish(
@@ -172,6 +178,8 @@ def run(
             f"growth: {min(joined)} to {max(joined)} joined a week, "
             f"mean {statistics.fmean(joined):.1f}"
         )
+    status_notes = [STATUS_NOTE] if growth and growth.by_status else []
+    meta["notes"] += status_notes
     meta["trials"], meta["seed"] = TRIALS, SEED
     if items is None:
         items = _open_items(store, flt, now)
@@ -233,6 +241,7 @@ def run(
             *filter_notes,
             f"closed {min(done)} to {max(done)} a week, "
             f"new work {min(joined)} to {max(joined)} a week",
+            *status_notes,
             *(rough if len(past) < ROUGH_BELOW_WEEKS else []),
             *deadline_notes,
         ]
@@ -302,24 +311,66 @@ def _monday(moment: datetime) -> datetime:
 
 def _joined(store: Store, growth: Growth, history: Window, now: datetime) -> list[int]:
     """Per week of the history, bucketed as throughput is: the stays that start in it
-    minus the stays that end in it."""
-    selection = select(growth.flt, now, window=None, group_by=None, date_field="created")
-    events = "SELECT NULL AS group_key, created AS moment, 1 AS n FROM selected"
+    minus the stays that end in it. A stay is a time an issue is in the work, its left_at
+    NULL while it still is: from its creation on; with a filter on status, while its status
+    matches; with epics, only while it is in one of them too."""
+    if growth.by_status:
+        selection, stays = _status_stays(growth.flt, now)
+    else:
+        selection = select(growth.flt, now, window=None, group_by=None, date_field="created")
+        stays = "SELECT issue_id, created AS joined, NULL::TIMESTAMPTZ AS left_at FROM selected"
     if growth.epics:
         selection, (epics,) = selection.extend([epic.lower() for epic in growth.epics])
-        events = f"""
-            WITH stays AS (
-                SELECT m.joined, m.left_at
-                FROM epic_memberships m
-                JOIN selected USING (issue_id)
-                WHERE list_contains({epics}::VARCHAR[], lower(m.epic))
-            )
-            SELECT NULL AS group_key, joined AS moment, 1 AS n FROM stays
-            UNION ALL
-            SELECT NULL, left_at, -1 FROM stays WHERE left_at IS NOT NULL
+        # The overlap of each stay with each membership; least() skips a NULL end.
+        stays = f"""
+            SELECT
+                issue_id,
+                greatest(s.joined, m.joined) AS joined,
+                least(s.left_at, m.left_at) AS left_at
+            FROM ({stays}) s
+            JOIN epic_memberships m USING (issue_id)
+            WHERE list_contains({epics}::VARCHAR[], lower(m.epic))
+                AND greatest(s.joined, m.joined)
+                    < coalesce(least(s.left_at, m.left_at), 'infinity'::TIMESTAMPTZ)
         """
+    events = f"""
+        WITH stays AS ({stays})
+        SELECT NULL AS group_key, joined AS moment, 1 AS n FROM stays
+        UNION ALL
+        SELECT NULL, left_at, -1 FROM stays WHERE left_at IS NOT NULL
+    """
     rows = throughput.per_bucket(store, selection, history, "week", None, events)
     return [row["issues"] for row in rows]
+
+
+def _status_stays(flt: Compiled, now: datetime) -> tuple[Selection, str]:
+    """Each issue's status intervals, `matches` when the filter picks the issue with that
+    interval's status, and the stays they add up to: from each change into matching to the
+    next change out of it. The current interval takes the status the issue has now, as the
+    items and the resolved counts do, and every other field keeps its current value."""
+    params = Params(flt.params)
+    intervals = f"""
+        SELECT issue_id, started, ended, coalesce(({flt.sql}), false) AS matches
+        FROM (
+            SELECT
+                v.* REPLACE (CASE WHEN s.ended IS NULL THEN v.status ELSE s.status END AS status),
+                s.started,
+                s.ended
+            FROM issue_view({params.add(now)}) v
+            JOIN status_intervals s USING (issue_id)
+        )
+    """
+    timeline = "PARTITION BY issue_id ORDER BY started, ended NULLS LAST"
+    stays = f"""
+        SELECT issue_id, joined, left_at
+        FROM (
+            SELECT issue_id, matches, started AS joined, lead(started) OVER ({timeline}) AS left_at
+            FROM (SELECT *, lag(matches, 1, false) OVER ({timeline}) AS matched FROM selected)
+            WHERE matches <> matched
+        )
+        WHERE matches
+    """
+    return Selection(intervals, params), stays
 
 
 def _open_items(store: Store, flt: Compiled, now: datetime) -> int:

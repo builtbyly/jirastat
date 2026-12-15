@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from jirastat.filters.fields import Field, FilterError, lookup
-from jirastat.filters.parser import And, Compare, Empty, Expr, In, Not, Or, format_expr
+from jirastat.filters.parser import And, Compare, Empty, Expr, In, Not, Or, fields_used, format_expr
 
 DURATION = re.compile(r"(\d+(?:\.\d+)?)([hdw]?)")
 RELATIVE_DATE = re.compile(r"-(\d+(?:\.\d+)?)([hdw])")
@@ -33,6 +33,7 @@ class Compiled:
     sql: str
     params: list[Any]
     text: str
+    fields: frozenset[str] = frozenset()  # the fields the expression names
 
 
 class Params:
@@ -133,4 +134,4 @@ def compile_filter(expr: Expr | None, now: datetime) -> Compiled:
         return Compiled("TRUE", [], "")
     params = Params()
     sql = _sql(expr, params, now)
-    return Compiled(sql, params.values, format_expr(expr))
+    return Compiled(sql, params.values, format_expr(expr), frozenset(fields_used(expr)))

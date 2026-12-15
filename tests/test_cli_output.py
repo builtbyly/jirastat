@@ -240,6 +240,7 @@ TABLE_COMMANDS = [
     ["forecast", "--items", "3", "--start", "2025-04-07", "--deadline", "2025-06-05"],
     ["forecast", "--epic", "ABC-100", "--items", "3", "--deadline", "2025-06-05", "--growth"],
     ["forecast", "--items", "39", "--deadline", "2025-06-05", "--growth"],
+    ["forecast", "--items", "1", "--growth", "--where", 'status != "To Do"'],
     ["growth"],
     ["growth", "--since", "2025-02-01", "--until", "2025-03-15"],
     ["fields"],
@@ -515,6 +516,18 @@ def test_forecast_growth_shows_what_joined_a_week_in_its_inputs(cli, golden_env)
     assert "year pace    done a week to finish in about a year" in lines
     for term in ("joined/week", "finishes%", "year pace"):
         assert term not in without
+
+
+def test_forecast_growth_with_a_status_filter_says_when_an_issue_joins(cli, golden_env):
+    note = "new work: an issue joins when its status starts to match"
+    by_status = ("forecast", "--growth", "--where", 'status != "To Do"')
+    full = table_lines(cli, *by_status, "--items", "1")
+    brief = table_lines(cli, *by_status)
+    by_type = table_lines(cli, "forecast", "--items", "1", "--growth", "--where", "type != Bug")
+
+    assert full[full.index(note) - 1] == "growth: 0 to 2 joined a week, mean 0.7"
+    assert brief[brief.index(note) - 1] == "closed 0 to 2 a week, new work 0 to 2 a week"
+    assert note not in by_type
 
 
 def test_forecast_that_never_finishes_prints_only_its_answer(cli, golden_env):

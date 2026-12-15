@@ -34,7 +34,7 @@ Expected numbers are worked out by hand from those comments, not copied from the
 | `test_client.py`, `test_changelog.py` | HTTP paging, retries, both changelog sources |
 | `test_sync.py`, `test_cli_sync.py` | Full and incremental sync, removed issues, the sync summary and progress |
 | `test_derive.py` | Stages, transitions, status intervals, per-issue times, rebuilds |
-| `test_metrics.py`, `test_forecast.py` | Each metric's numbers and notes over the golden dataset. `test_forecast.py` also builds `moves_issues()`, moves in and out of an epic, for the growth the forecast replays |
+| `test_metrics.py`, `test_forecast.py` | Each metric's numbers and notes over the golden dataset. `test_forecast.py` also builds `moves_issues()`, moves in and out of an epic, for the growth the forecast replays, and `status_issues()` and `status_moves_issues()`, status changes without and with an epic, for growth under a filter on status |
 | `test_growth.py` | Epic memberships and scope growth, over its own dataset of epic moves, `growth_issues()`, with the expected numbers worked out in its comments |
 | `test_cli_output.py` | Tables, JSON, CSV, notes, legends, help, colors and widths |
 | `test_cli_init.py`, `test_config.py`, `test_auth.py` | Profiles, the config file, the token |

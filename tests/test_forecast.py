@@ -17,7 +17,7 @@ from jirastat.metrics.forecast import (
     within,
 )
 
-from fixtures import GOLDEN_NOW, at, build_store, make_issue
+from fixtures import GOLDEN_NOW, at, build_store, make_issue, status_ref
 
 # Whole ISO weeks in the default history window (2025-01-01 to 2025-04-01):
 # 2025-01-06 to 2025-03-31, weeks W02 to W13, with resolutions in W04 (1), W07 (2), W11 (2).
@@ -516,3 +516,155 @@ def test_growth_without_an_epic_counts_the_issues_created(moves):
     result = run_forecast(moves, items=1, growth=True)
 
     assert result.meta["joined"] == [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+
+
+# growth judged by status --------------------------------------------------------------------
+# With a filter on status, an issue is in the work while its status matches: it joins when
+# its status starts to match and leaves when it stops. History weeks W02 to W13 of 2025, as
+# above: W02 starts 01-06, W03 01-13, and so on to W13, which starts 03-24.
+NOT_TO_DO = 'status != "To Do"'
+
+
+def status_issues():
+    return [
+        # filed before the history, out of To Do in W03: joins in W03
+        make_issue("ABC-1", "2024-12-02", transitions=[("2025-01-15", "To Do", "In Progress")]),
+        # filed in W04 and still in To Do: never joins
+        make_issue("ABC-2", "2025-01-21"),
+        # in progress since before the history, back to To Do in W09: leaves in W09
+        make_issue(
+            "ABC-3",
+            "2024-12-03",
+            transitions=[
+                ("2024-12-10", "To Do", "In Progress"),
+                ("2025-02-25", "In Progress", "To Do"),
+            ],
+        ),
+        # filed in W06, started in W07, resolved in W10: joins in W07, and its resolution is
+        # done work, not leaving
+        make_issue(
+            "ABC-4",
+            "2025-02-03",
+            transitions=[
+                ("2025-02-11", "To Do", "In Progress"),
+                ("2025-03-04", "In Progress", "Done"),
+            ],
+        ),
+    ]
+
+
+@pytest.fixture(scope="module")
+def statuses(tmp_path_factory):
+    s = build_store(tmp_path_factory.mktemp("statuses") / "team.duckdb", status_issues())
+    yield s
+    s.close()
+
+
+def test_with_a_status_filter_an_issue_joins_when_its_status_starts_to_match(statuses):
+    result = run_forecast(statuses, items=1, where=NOT_TO_DO, growth=True)
+
+    assert result.meta["joined"] == [0, 1, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0]
+    assert result.meta["samples"] == [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+    assert forecast.STATUS_NOTE in result.meta["notes"]
+
+
+def test_a_named_filter_on_status_judges_the_status_of_the_time_too(statuses):
+    named = {"started": NOT_TO_DO}
+    result = run_forecast(
+        statuses, items=1, filter_names=("started",), named_filters=named, growth=True
+    )
+
+    assert result.meta["joined"] == [0, 1, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0]
+
+
+def test_without_a_status_filter_growth_still_counts_the_issues_created(statuses):
+    result = run_forecast(statuses, items=1, types=("Story",), growth=True)
+
+    assert result.meta["joined"] == [0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+    assert forecast.STATUS_NOTE not in result.meta["notes"]
+
+
+def test_work_that_outgrows_the_pace_keeps_the_status_note(statuses):
+    # Net, 1 joins and 1 is done in 12 weeks: with no drift, 20 items mostly never finish.
+    result = run_forecast(statuses, items=20, where=NOT_TO_DO, growth=True)
+
+    assert result.meta["brief"] is True
+    assert result.meta["notes"] == [
+        "closed 0 to 1 a week, new work -1 to 1 a week",
+        forecast.STATUS_NOTE,
+    ]
+
+
+def test_the_stay_an_issue_is_in_now_reads_its_status_by_the_name_it_has_now(tmp_path):
+    # The changelog keeps a status's name from the time of the move. ABC-1 moved to In
+    # Progress in W03, a status since renamed Blocked: it is in the work from W03, as the
+    # items count it. ABC-2, resolved in W07, joins as it resolves.
+    renamed = make_issue(
+        "ABC-1", "2024-12-02", transitions=[("2025-01-15", "To Do", "In Progress")]
+    )
+    renamed.json["fields"]["status"] = status_ref("Blocked")
+    resolved = make_issue("ABC-2", "2024-12-03", transitions=[("2025-02-11", "To Do", "Done")])
+    store = build_store(tmp_path / "s.duckdb", [renamed, resolved])
+
+    result = run_forecast(store, where="status in (Blocked, Done)", growth=True)
+
+    assert result.meta["joined"] == [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+    assert result.meta["items"] == 1
+    store.close()
+
+
+def status_moves_issues():
+    """In ABC-100 while the status is out of To Do, W02 to W13 of 2025."""
+    return [
+        # moves into ABC-100 in W03 while in To Do, starts in W08: joins in W08
+        make_issue(
+            "ABC-1",
+            "2024-12-04",
+            epic="ABC-100",
+            transitions=[("2025-02-18", "To Do", "In Progress")],
+            changes=[("2025-01-14", PARENT, None, "ABC-100")],
+        ),
+        # started in W02, moves into ABC-100 in W09, resolved in W12: joins in W09
+        make_issue(
+            "ABC-2",
+            "2024-12-05",
+            epic="ABC-100",
+            transitions=[
+                ("2025-01-07", "To Do", "In Progress"),
+                ("2025-03-19", "In Progress", "Done"),
+            ],
+            changes=[("2025-02-26", PARENT, None, "ABC-100")],
+        ),
+        # in progress in ABC-100 since before the history, leaves for ABC-200 in W11
+        make_issue(
+            "ABC-3",
+            "2024-12-06",
+            epic="ABC-200",
+            transitions=[("2024-12-20", "To Do", "In Progress")],
+            changes=[("2025-03-11", PARENT, "ABC-100", "ABC-200")],
+        ),
+        # in progress in ABC-100 since before the history, back to To Do in W04
+        make_issue(
+            "ABC-4",
+            "2024-12-07",
+            epic="ABC-100",
+            transitions=[
+                ("2024-12-21", "To Do", "In Progress"),
+                ("2025-01-21", "In Progress", "To Do"),
+            ],
+        ),
+    ]
+
+
+@pytest.fixture(scope="module")
+def status_moves(tmp_path_factory):
+    s = build_store(tmp_path_factory.mktemp("status_moves") / "team.duckdb", status_moves_issues())
+    yield s
+    s.close()
+
+
+def test_with_an_epic_and_a_status_filter_an_issue_is_in_the_work_while_both_hold(status_moves):
+    result = run_forecast(status_moves, items=1, epics=("ABC-100",), where=NOT_TO_DO, growth=True)
+
+    assert result.meta["joined"] == [0, 0, -1, 0, 0, 0, 1, 1, 0, -1, 0, 0]
+    assert result.meta["samples"] == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]

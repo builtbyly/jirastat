@@ -847,7 +847,8 @@ def forecast_command(
         typer.Option(
             "--growth",
             help="Also replay how the work grew each history week: issues created, or with "
-            "--epic, joined minus left.",
+            "--epic, joined minus left. With a filter on status, an issue joins when its status "
+            "starts to match.",
         ),
     ] = False,
     profile: ProfileOpt = None,

@@ -141,8 +141,9 @@ paces and the year pace, and the tables are left out.
   • Without --growth it assumes no new work joins. With
     it, each week also replays what joined that past
     week: issues created, or with --epic, joined minus
-    left. An epic's breakdown right after work starts
-    reads as growth; start --since after it.
+    left. With a status filter, an issue joins when its
+    status starts to match, leaves when it stops. An
+    epic's breakdown reads as growth; --since skips it.
 
 [bold]See also[/bold]
 

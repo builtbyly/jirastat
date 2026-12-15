@@ -29,9 +29,9 @@ Raw and derived data are separate so that a change in how jirastat reads the JSO
 | `sync.py` | Full or incremental sync, removal of issues that left the JQL, the summary report. |
 | `store.py` | The DuckDB schema, transactions and the `issue_view(now)` table macro that metrics read. |
 | `derive.py` | SQL that rebuilds the derived tables from raw JSON: stages, transitions, status intervals, per-issue times, and `epic_memberships`, one row per stay of an issue in an epic, from its `IssueParentAssociation` changes. |
-| `filters/` | `--where` expressions: `parser.py` parses, `fields.py` lists the fields, `compile.py` turns them into SQL with parameters, `options.py` turns the shared flags into a filter and a `Window`. |
+| `filters/` | `--where` expressions: `parser.py` parses, `fields.py` lists the fields, `compile.py` turns them into SQL with parameters and records the fields they name, `options.py` turns the shared flags into a filter and a `Window`. |
 | `metrics/` | One module per command. `__init__.py` holds `select()`, which applies a filter, a window and a grouping to `issue_view`, plus shared notes and `base_meta`. Each `run()` returns a `Result` of rows and meta. |
-| `metrics/forecast.py` | The Monte Carlo forecast; see [forecasting.md](forecasting.md). With `--growth` it also counts, per history week, the issues created or, with `--epic`, the joins and leaves in `epic_memberships`, in the same week buckets as throughput (`throughput.per_bucket`). |
+| `metrics/forecast.py` | The Monte Carlo forecast; see [forecasting.md](forecasting.md). With `--growth` it also counts, per history week, the stays in the work that start and end in it: from each issue's creation on or, with `--epic`, its stays in `epic_memberships`; when the filter names `status`, only while the status in `status_intervals` matched. It uses the same week buckets as throughput (`throughput.per_bucket`). |
 | `metrics/growth.py` | Scope growth per epic over `epic_memberships`: the issues at work start, the joins and leaves since, the issues now. `--epic` picks epics by membership here, so it is not part of the filter. |
 | `output.py` | Renders a `Result` as a table, JSON or CSV. A `View` says how a command reads as a table: title, unit, the column that shrinks or wraps, the columns that drop. |
 | `style.py` | The palette: one Rich style per job. |
