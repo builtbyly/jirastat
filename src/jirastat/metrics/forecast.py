@@ -22,7 +22,6 @@ SEED = 0  # fixed, so a rerun on the same data prints the same forecast
 MAX_WEEKS = 520
 ROUGH_BELOW_WEEKS = 8
 SCOPE_NOTE = "assumes no new work joins; --growth replays how it grew"
-OUTGROWN_NOTE = "work grew as fast as it was done; many futures never finish"
 VERDICTS = {"on_track": "On track", "at_risk": "At risk", "off_track": "Off track"}
 ON_TRACK, AT_RISK = 0.85, 0.5  # a commitment holds at 85%; under 50% a miss is likelier
 
@@ -172,8 +171,6 @@ def run(
             f"growth: {min(joined)} to {max(joined)} joined a week, "
             f"mean {statistics.fmean(joined):.1f}"
         )
-        if sum(joined) >= sum(done):
-            meta["notes"].append(OUTGROWN_NOTE)
     meta["trials"], meta["seed"] = TRIALS, SEED
     if items is None:
         items = _open_items(store, flt, now)
@@ -198,6 +195,9 @@ def run(
     }
     if growth:
         summary["joined_per_week"] = statistics.fmean(joined)
+        summary["finishes"] = sum(1 for w in weeks if w is not None) / TRIALS
+        # Arithmetic on the means: what joins in 52 weeks plus the items, over 52 weeks.
+        summary["year_pace"] = summary["joined_per_week"] + items / 52
     if deadline is not None:
         # The deadline day itself counts, as a finish date does.
         days = (deadline.date() - start.date()).days + 1
@@ -220,7 +220,7 @@ def run(
             "deadline_weeks": deadline_weeks,
             "chance_all": finished / TRIALS,
         }
-    meta["headline"] = _headline(items, rows, deadline, summary.get("chance_all"), meta["growth"])
+    meta["headline"] = _headline(rows, summary, meta["growth"])
     if deadline is not None:
         meta["verdict"] = verdict(summary["chance_all"])
     meta["summary"] = [summary]
@@ -230,17 +230,15 @@ def run(
     return Result(rows, meta)
 
 
-def _headline(
-    items: int,
-    rows: list[dict],
-    deadline: datetime | None,
-    chance: float | None,
-    growth: bool,
-) -> list[str]:
-    """The answer in words, before the table: the deadline verdict, then the finish dates."""
+def _headline(rows: list[dict], summary: dict, growth: bool) -> list[str]:
+    """The answer in words, before the table: the deadline verdict, then the finish dates.
+    When most futures never finish, the paces behind that and the one that finishes in a
+    year take the dates' place."""
     by_confidence = {row["chance"]: row for row in rows}
+    items, deadline = summary["items"], summary.get("deadline")
     lines = []
-    if deadline is not None and chance is not None:
+    if deadline is not None:
+        chance = summary["chance_all"]
         label = f"{VERDICTS[verdict(chance)]} for {deadline:%Y-%m-%d}"
         if items == 0:
             return [f"{label}: nothing left to finish"]
@@ -252,11 +250,27 @@ def _headline(
     elif items == 0:
         return ["Nothing left to finish"]
     work = f"{items} + growth" if growth else f"{items} done"
+    if growth and by_confidence[0.5]["weeks"] is None:
+        done = summary["per_week"]
+        return [
+            *lines,
+            f"All {work}: not at this pace",
+            _futures_finished(summary["finishes"]),
+            f"To finish in a year: about {summary['year_pace']:.1f} done a week, now {done:.1f}",
+        ]
     lines.append(
         f"All {work}: 50% {finish_text(by_confidence[0.5]['finish'])}, "
         f"85% {finish_text(by_confidence[0.85]['finish'])}"
     )
+    if growth and any(row["weeks"] is None for row in rows):
+        lines.append(_futures_finished(summary["finishes"]))
     return lines
+
+
+def _futures_finished(share: float) -> str:
+    if not share:
+        return "No future finishes within 10 years"
+    return f"{share * 100:.1f}% of futures finish within 10 years"
 
 
 def _whole_weeks(start: datetime, end: datetime) -> Window:

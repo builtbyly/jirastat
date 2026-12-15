@@ -49,8 +49,21 @@ growth: -2 to 5 joined a week, mean 0.9
 ```
 
 - **The first lines** count the items and what joins them: `23 + growth`.
-- **The `growth:` line** gives the slowest and busiest week of what joined, net of what left, and the mean. The two means say how fast the work shrinks: 1.4 resolved against 0.9 joined is half an item a week, so 23 items take about 46 weeks. When as much joined as was resolved, a note says `work grew as fast as it was done; many futures never finish`, and the finish dates read `not in 10 years`.
-- **The Inputs table** adds `joined/week`, the same mean. JSON gives the weekly counts in `meta.joined`, next to the resolved counts in `meta.samples`.
+- **The `growth:` line** gives the slowest and busiest week of what joined, net of what left, and the mean. The two means say how fast the work shrinks: 1.4 resolved against 0.9 joined is half an item a week, so 23 items take about 46 weeks.
+- **The Inputs table** adds `joined/week`, the same mean, and the two numbers below: `finishes%` and `year pace`. JSON gives them as `finishes` and `year_pace`, and the weekly counts in `meta.joined`, next to the resolved counts in `meta.samples`.
+
+When work joins faster than it is resolved, most futures never finish, and finish dates would only read `not in 10 years`. Once the 50% row has no date, the dates give way to why and what would change it:
+
+```
+All 23 + growth: not at this pace
+No future finishes within 10 years
+To finish in a year: about 2.3 done a week, now 1.4
+```
+
+- **The second line** is `finishes%`: the share of the 10,000 futures that finish within 10 years, or `No future finishes` when none does.
+- **The last line** is `year pace`, against the pace now. `year pace` is what joins a week plus the items over 52 weeks, 1.9 + 23 / 52 = 2.3. That many done a week would empty the work in about a year. It is arithmetic on the means, not a simulation, so like dividing by the average it is about a 50% answer: plan for more.
+
+When the 50% row has a date but a surer row does not, the dates stay and one line adds the share of futures that finish, such as `88.5% of futures finish within 10 years`. The rows past that share read `-`.
 
 ## Choosing the Chance to Commit To
 

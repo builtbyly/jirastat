@@ -693,7 +693,11 @@ DEADLINE_TERMS = [
     ("by deadline", "items done by then in that share of futures"),
     ("all done%", "futures that finish every item by then"),
 ]
-GROWTH_TERMS = [("joined/week", "issues joined minus left, mean per week")]
+GROWTH_TERMS = [
+    ("joined/week", "issues joined minus left, mean per week"),
+    ("finishes%", "futures that finish within 10 years"),
+    ("year pace", "done a week to finish in about a year"),
+]
 
 
 def _forecast_view(deadline: bool, growth: bool) -> output.View:

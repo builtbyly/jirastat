@@ -238,6 +238,7 @@ TABLE_COMMANDS = [
     ["forecast"],
     ["forecast", "--items", "3", "--start", "2025-04-07", "--deadline", "2025-06-05"],
     ["forecast", "--epic", "ABC-100", "--items", "3", "--deadline", "2025-06-05", "--growth"],
+    ["forecast", "--items", "39", "--deadline", "2025-06-05", "--growth"],
     ["growth"],
     ["growth", "--since", "2025-02-01", "--until", "2025-03-15"],
     ["fields"],
@@ -500,10 +501,17 @@ def test_forecast_explains_the_deadline_columns_only_when_there_is_a_deadline(cl
 
 def test_forecast_growth_shows_what_joined_a_week_in_its_inputs(cli, golden_env):
     lines = table_lines(cli, "forecast", "--items", "3", "--growth")
+    summary = json_output(cli("forecast", "--items", "3", "--growth", "--json"))["meta"]["summary"]
+    without = "\n".join(table_lines(cli, "forecast", "--items", "3"))
 
     assert cells(lines, "joined/week") == ["joined/week", "0.8"]
+    assert cells(lines, "finishes%") == ["finishes%", f"{summary[0]['finishes'] * 100:.1f}"]
+    assert cells(lines, "year") == ["year", "pace", f"{summary[0]['year_pace']:.1f}"]
     assert "growth: 0 to 2 joined a week, mean 0.8" in lines
-    assert "joined/week" not in "\n".join(table_lines(cli, "forecast", "--items", "3"))
+    assert "finishes%    futures that finish within 10 years" in lines
+    assert "year pace    done a week to finish in about a year" in lines
+    for term in ("joined/week", "finishes%", "year pace"):
+        assert term not in without
 
 
 def test_forecast_help_offers_growth(cli):

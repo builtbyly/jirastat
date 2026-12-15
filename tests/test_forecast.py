@@ -363,15 +363,37 @@ def test_the_growth_line_gives_the_spread_and_mean_of_what_joined(grown):
     notes = grown.meta["notes"]
 
     assert "growth: 0 to 2 joined a week, mean 0.8" in notes
-    assert "work grew as fast as it was done; many futures never finish" in notes
     assert forecast.SCOPE_NOTE not in notes
 
 
 def test_work_that_outgrows_the_pace_mostly_never_finishes(grown):
     # A week adds 1/3 of an item on average (9 joined, 5 done in 12 weeks), with a variance
     # of 1.39, so about exp(-2 * 1/3 * 3 / 1.39) = 24% of futures ever clear 3 items.
+    summary = grown.meta["summary"][0]
+
     assert [row["weeks"] for row in grown.rows] == [None] * 4
-    assert grown.meta["headline"] == ["All 3 + growth: 50% not in 10 years, 85% not in 10 years"]
+    assert 0.2 < summary["finishes"] < 0.3
+    assert grown.meta["headline"] == [
+        "All 3 + growth: not at this pace",
+        f"{summary['finishes'] * 100:.1f}% of futures finish within 10 years",
+        "To finish in a year: about 0.8 done a week, now 0.4",
+    ]
+
+
+def test_work_that_outgrows_the_pace_names_the_pace_that_finishes_it_in_a_year(run):
+    # 0.75 joining a week and 39 items need 0.75 + 39 / 52 = 1.5 done a week to finish in
+    # a year, against 5 / 12 = 0.4 now. A third of an item more each week clears 39 items
+    # in about exp(-2 * 1/3 * 39 / 1.39), one future in 100 million.
+    result = run(items=39, growth=True)
+    summary = result.meta["summary"][0]
+
+    assert summary["finishes"] == 0
+    assert summary["year_pace"] == pytest.approx(1.5)
+    assert result.meta["headline"] == [
+        "All 39 + growth: not at this pace",
+        "No future finishes within 10 years",
+        "To finish in a year: about 1.5 done a week, now 0.4",
+    ]
 
 
 def test_with_a_deadline_the_growth_headline_counts_what_joins(run):
@@ -383,8 +405,9 @@ def test_with_a_deadline_the_growth_headline_counts_what_joins(run):
         f"{forecast.VERDICTS[result.meta['verdict']]} for 2025-06-02: "
         f"{summary['chance_all'] * 100:.1f}% chance of all 3 + growth",
         f"By then: 85% sure of at least {weeks[0.85]['by_deadline']} done",
-        f"All 3 + growth: 50% {forecast.finish_text(weeks[0.5]['finish'])}, "
-        f"85% {forecast.finish_text(weeks[0.85]['finish'])}",
+        "All 3 + growth: not at this pace",
+        f"{summary['finishes'] * 100:.1f}% of futures finish within 10 years",
+        "To finish in a year: about 0.8 done a week, now 0.4",
     ]
 
 
@@ -395,7 +418,39 @@ def test_with_an_epic_growth_replays_what_joined_the_epic(run):
 
     assert result.meta["joined"] == [1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]
     assert "growth: 0 to 1 joined a week, mean 0.2" in result.meta["notes"]
-    assert "work grew as fast as it was done; many futures never finish" in result.meta["notes"]
+
+
+def test_when_only_the_surest_row_never_finishes_the_headline_says_how_many_futures_do(run):
+    # ABC-100 gains one item in 2 of the 12 weeks and resolves one in 2 others: no drift,
+    # and a variance of 1/3 a week. From 2 items, about 2 * sqrt(2 / (pi * 520 / 3)) = 12%
+    # of futures are still open after 520 weeks.
+    result = run(items=2, epics=("ABC-100",), growth=True)
+    summary = result.meta["summary"][0]
+    weeks = {r["chance"]: r for r in result.rows}
+
+    assert [row["weeks"] is None for row in result.rows] == [False, False, False, True]
+    assert 0.85 <= summary["finishes"] < 0.95
+    assert summary["year_pace"] == pytest.approx(2 / 12 + 2 / 52)
+    assert result.meta["headline"] == [
+        f"All 2 + growth: 50% by {weeks[0.5]['finish']:%Y-%m-%d}, "
+        f"85% by {weeks[0.85]['finish']:%Y-%m-%d}",
+        f"{summary['finishes'] * 100:.1f}% of futures finish within 10 years",
+    ]
+
+
+def test_work_that_shrinks_finishes_and_the_headline_gives_only_the_dates(run):
+    # From W03, ABC-100 resolves ABC-2 (W04) and ABC-4 (W11) and gains only ABC-4 (W09):
+    # it shrinks by 1/11 of an item a week, so every future clears its 1 item.
+    result = run(items=1, epics=("ABC-100",), since="2025-01-13", growth=True)
+    summary = result.meta["summary"][0]
+    weeks = {r["chance"]: r for r in result.rows}
+
+    assert summary["finishes"] == 1
+    assert summary["year_pace"] == pytest.approx(1 / 11 + 1 / 52)
+    assert result.meta["headline"] == [
+        f"All 1 + growth: 50% by {weeks[0.5]['finish']:%Y-%m-%d}, "
+        f"85% by {weeks[0.85]['finish']:%Y-%m-%d}",
+    ]
 
 
 def test_without_growth_nothing_joins(run):
@@ -403,7 +458,7 @@ def test_without_growth_nothing_joins(run):
 
     assert result.meta["growth"] is False
     assert result.meta["joined"] is None
-    assert "joined_per_week" not in result.meta["summary"][0]
+    assert not {"joined_per_week", "finishes", "year_pace"} & set(result.meta["summary"][0])
     assert not any(note.startswith("growth:") for note in result.meta["notes"])
 
 

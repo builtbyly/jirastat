@@ -114,10 +114,17 @@ futures run with a fixed seed, so reruns agree.
                 share of futures
   [bold]all done%[/bold]     futures that finish every item by
                 the deadline
+  [bold]finishes%[/bold]     with --growth, futures that finish
+                within 10 years
+  [bold]year pace[/bold]     with --growth, done a week to finish
+                in about a year, from the means:
+                joined/week + items / 52
 
 The first lines answer in words. With --deadline the
 verdict follows all done%: [bold]On track[/bold] at 85% or more,
-[bold]At risk[/bold] from 50% and [bold]Off track[/bold] below 50%.
+[bold]At risk[/bold] from 50% and [bold]Off track[/bold] below 50%. When
+most futures never finish, the dates give way to the
+share that finishes and the year pace.
 
 [bold]Good to know[/bold]
 
