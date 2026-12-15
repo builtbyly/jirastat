@@ -110,6 +110,11 @@ class _Parser:
         token = self.peek()
         return token is not None and token.is_keyword(word)
 
+    def at_keyword_after(self, word: str) -> bool:
+        """The token after the next one is `word`."""
+        nxt = self.i + 1
+        return nxt < len(self.tokens) and self.tokens[nxt].is_keyword(word)
+
     def parse(self) -> Expr:
         expr = self.or_expr()
         if self.peek() is not None:
@@ -149,19 +154,27 @@ class _Parser:
             return token.text
         raise FilterError(f"expected a value at position {token.pos}, got {token.text!r}")
 
+    def membership(self, field: Token) -> Expr:
+        """`in (a, b)`, with `field` already taken."""
+        self.take()
+        self.expect("punct", "(")
+        values = [self.value()]
+        while (token := self.take()).text == ",":
+            values.append(self.value())
+        if token.text != ")":
+            raise FilterError(f"expected ',' or ')' at position {token.pos}")
+        return In(field.text, tuple(values))
+
     def comparison(self) -> Expr:
         field = self.take()
         if field.kind != "word" or field.text.lower() in KEYWORDS:
             raise FilterError(f"expected a field name at position {field.pos}, got {field.text!r}")
-        if self.at_keyword("in"):
+        if self.at_keyword("not") and self.at_keyword_after("in"):
+            # `x not in (...)`, as SQL spells it, reads better than `not x in (...)`.
             self.take()
-            self.expect("punct", "(")
-            values = [self.value()]
-            while (token := self.take()).text == ",":
-                values.append(self.value())
-            if token.text != ")":
-                raise FilterError(f"expected ',' or ')' at position {token.pos}")
-            return In(field.text, tuple(values))
+            return Not(self.membership(field))
+        if self.at_keyword("in"):
+            return self.membership(field)
         if self.at_keyword("has"):
             self.take()
             return Compare(field.text, "has", self.value())
@@ -229,6 +242,8 @@ def format_expr(expr: Expr | None) -> str:
             return f"{field} {op} {_quote(value)}"
         case In(field, values):
             return f"{field} in ({', '.join(_quote(v) for v in values)})"
+        case Not(In(field, values)):
+            return f"{field} not in ({', '.join(_quote(v) for v in values)})"
         case Not(Empty(field)):
             return f"{field} is not empty"
         case Empty(field):

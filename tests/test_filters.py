@@ -83,6 +83,7 @@ def test_format_round_trips():
         ("not labels has backend", ["ABC-1", "ABC-4", "ABC-6", "ABC-7", "ABC-8", "ABC-10"]),
         ("type = bug", ["ABC-3", "ABC-6"]),
         ("type in (Task, Bug)", ["ABC-1", "ABC-3", "ABC-6", "ABC-7", "ABC-9"]),
+        ("type not in (Task, Bug)", ["ABC-2", "ABC-4", "ABC-5", "ABC-8", "ABC-10"]),
         (
             "epic != ABC-100",
             ["ABC-1", "ABC-3", "ABC-5", "ABC-6", "ABC-7", "ABC-8", "ABC-9", "ABC-10"],
@@ -237,3 +238,10 @@ def test_an_until_date_counts_through_that_day():
 def test_window_rejects_bad_input(since, by):
     with pytest.raises(FilterError):
         build_window(since, None, by, GOLDEN_NOW)
+
+
+def test_not_in_reads_as_sql_spells_it():
+    assert parse("status not in (Backlog, Triaged)") == Not(In("status", ("Backlog", "Triaged")))
+    assert format_expr(parse("status not in (Backlog, Triaged)")) == (
+        "status not in (Backlog, Triaged)"
+    )
